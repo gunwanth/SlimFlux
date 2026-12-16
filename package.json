@@ -31,7 +31,7 @@
     "hls.js": "^1.7.5",
     "playwright-core": "^1.66.0",
     "prettier": "^3.10.3",
-    "tsup": "^8.5.1",
+    "tsup": "^9.0.0",
     "typescript": "^5.9.3"
   },
   "license": "MIT",
