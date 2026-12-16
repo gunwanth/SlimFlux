@@ -16,8 +16,9 @@
     "browser": "node tests/browser.mjs",
     "check-abr": "node tests/abr.mjs",
     "check-congestion": "node tests/congestion.mjs",
-    "packages": "npm pack --workspaces",
-    "check-pack": "node scripts/check-pack.mjs"
+    "packages": "npm run build && node scripts/pack.mjs",
+    "check-pack": "node scripts/check-pack.mjs",
+    "guard": "node scripts/guard.mjs && node --test tests/guard.test.mjs"
   },
   "dependencies": {
     "bullmq": "^5.81.6"
@@ -39,5 +40,13 @@
     "type": "git",
     "url": "git+https://github.com/gunwanth/SlimFlux.git"
   },
-  "description": "TypeScript SDKs for encoding, authorizing and playing private adaptive video."
+  "description": "TypeScript SDKs for encoding, authorizing and playing private adaptive video.",
+  "overrides": {
+    "bullmq": {
+      "semver": "7.8.6"
+    },
+    "tsup": {
+      "esbuild": "0.28.1"
+    }
+  }
 }

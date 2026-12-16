@@ -53,8 +53,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "tsup --config ../../tsup.config.ts",
-    "prepack": "npm run build"
+    "build": "tsup --config ../../tsup.config.ts"
   },
   "peerDependencies": {
     "@aws-sdk/client-s3": "^3.1191.0",

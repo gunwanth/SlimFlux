@@ -1,0 +1,47 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import {
+  inspectText,
+  manifest,
+  packageFiles,
+  lockfile,
+} from "../scripts/policy.mjs";
+
+test("rejects credentials and unsafe execution without running input", () => {
+  for (const sample of [
+    "ghp_" + "x".repeat(36),
+    "ev" + "al('example')",
+    "shell" + ": true",
+    "\u202e",
+  ])
+    assert.throws(() => inspectText("demo.ts", sample));
+  assert.throws(() =>
+    inspectText("packages/playback/src/index.ts", "node:child_process"),
+  );
+});
+test("denies lifecycle hooks and undeclared package payloads", () => {
+  const pkg = JSON.parse(readFileSync("packages/playback/package.json"));
+  manifest("playback", pkg);
+  pkg.scripts.postinstall = "echo example";
+  assert.throws(() => manifest("playback", pkg));
+  const files = [
+    "README.md",
+    "LICENSE",
+    "package.json",
+    ...["js", "cjs", "d.ts", "d.cts"].map((ext) => "dist/index." + ext),
+  ];
+  packageFiles("playback", files);
+  assert.throws(() => packageFiles("playback", [...files, "dist/extra.js"]));
+});
+test("rejects nonregistry tarballs and missing integrity", () => {
+  const lock = JSON.parse(readFileSync("package-lock.json"));
+  lockfile(lock);
+  const dep = lock.packages["node_modules/bullmq"];
+  const original = dep.resolved;
+  dep.resolved = "https://example.org/sample.tgz";
+  assert.throws(() => lockfile(lock));
+  dep.resolved = original;
+  delete dep.integrity;
+  assert.throws(() => lockfile(lock));
+});

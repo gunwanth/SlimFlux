@@ -9,6 +9,7 @@ dist/
 results/
 archive/
 .pack-check-*/
+.pack-integrity.json
 multipart-*/
 coverage/
 *.log

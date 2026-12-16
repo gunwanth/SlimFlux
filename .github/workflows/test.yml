@@ -1,20 +1,74 @@
 name: SDK
-on: [push, pull_request]
+on:
+  pull_request:
+  push:
+    branches: [main]
 permissions:
   contents: read
 jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Check Git blobs using the base policy on pull requests
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            git show HEAD^1:scripts/guard.mjs > "$RUNNER_TEMP/guard.mjs"
+            git show HEAD^1:scripts/policy.mjs > "$RUNNER_TEMP/policy.mjs"
+            node "$RUNNER_TEMP/guard.mjs"
+          else
+            node scripts/guard.mjs
+          fi
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          fail-on-severity: moderate
+  isolated:
+    needs: guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install from manifests, then run project code offline
+        shell: bash
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d)
+          cp --parents package.json package-lock.json packages/{auth,server,playback}/package.json "$work"
+          image=node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070
+          opts=(--rm --user "$(id -u):$(id -g)" --cap-drop=ALL --security-opt=no-new-privileges
+                --pids-limit=512 --read-only --tmpfs /tmp:rw,exec,nosuid,size=2g
+                -e HOME=/tmp -v "$work:/app" -w /app)
+          docker run "${opts[@]}" "$image" npm ci --ignore-scripts --include=optional --no-audit --no-fund
+          git archive HEAD | tar -x -C "$work"
+          docker run "${opts[@]}" --network none "$image" sh -ec '
+            node --test tests/guard.test.mjs
+            npm test
+            npm run check-media
+            npm run packages
+          '
   test:
+    if: github.event_name == 'push'
+    needs: guard
+    timeout-minutes: 15
     strategy:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
-          cache: npm
-      - run: npm ci --include=optional
+      - run: npm ci --ignore-scripts --include=optional
       - run: npm test
       - run: npm run check-media
       - run: npm run packages

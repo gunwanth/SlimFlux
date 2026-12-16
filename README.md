@@ -2,7 +2,7 @@
 
 **Private adaptive video for TypeScript applications.** Turn a local MP4 into adaptive HLS, authorize each viewer through your existing identity system, and play the video in a browser. You choose where the media and encryption keys live.
 
-[Quick start](#quick-start) · [System design](#system-design) · [API reference](API.md) · [Docker worker](deploy/README.md) · [Verification status](STATUS.md)
+[Quick start](#quick-start) · [System design](#system-design) · [API reference](API.md) · [Docker worker](deploy/README.md) · [Verification status](STATUS.md) · [Security](SECURITY.md)
 
 **Alpha** · Node.js 22+ · ESM and CommonJS · [MIT](LICENSE)
 

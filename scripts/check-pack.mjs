@@ -10,6 +10,8 @@ import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { basename } from "node:path";
 const dir = await mkdtemp(join(tmpdir(), "sdk-consumer-"));
 const withPeers = await mkdtemp(resolve(".pack-check-"));
 try {
@@ -23,6 +25,17 @@ try {
       resolve(name.slice(1).replace("/", "-") + "-" + version + ".tgz"),
     );
     imports.push(name);
+  }
+  const receipt = JSON.parse(await readFile(".pack-integrity.json", "utf8"));
+  for (const pack of packs) {
+    const hash = createHash("sha512")
+      .update(await readFile(pack))
+      .digest("base64");
+    assert.equal(
+      "sha512-" + hash,
+      receipt[basename(pack)],
+      "Package changed since validation",
+    );
   }
   await writeFile(
     join(dir, "package.json"),

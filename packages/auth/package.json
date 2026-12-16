@@ -63,8 +63,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "tsup --config ../../tsup.config.ts",
-    "prepack": "npm run build"
+    "build": "tsup --config ../../tsup.config.ts"
   },
   "peerDependencies": {
     "@azure/storage-blob": "^12.34.0",
