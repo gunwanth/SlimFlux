@@ -2,9 +2,7 @@ node_modules/
 dist/
 *.tgz
 .vod/
-.env
 .env.media
-.env.*
 !.env.example
 results/
 archive/
@@ -21,3 +19,4 @@ coverage/
 *.pem
 .DS_Store
 Thumbs.db
+config.bat
