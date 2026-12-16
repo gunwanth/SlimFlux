@@ -17,7 +17,12 @@ import { pipeline } from "node:stream/promises";
 import { cpus, tmpdir } from "node:os";
 import { join, basename } from "node:path";
 import assert from "node:assert/strict";
-import { doctor, local, processVideo, mediaTools } from "@slimflux/video-server";
+import {
+  doctor,
+  local,
+  processVideo,
+  mediaTools,
+} from "@slimflux/video-server";
 
 const run = promisify(execFile);
 const { ffmpeg } = mediaTools();
@@ -37,18 +42,23 @@ const report = {
 const root = await mkdtemp(join(tmpdir(), "slimflux-eval-"));
 const store = local(root);
 const token = randomUUID();
+const uploads = new Map();
+const objects = new Map();
 const server = createServer(async (req, res) => {
   try {
     if (req.headers.authorization !== token) return res.writeHead(403).end();
-    const name = req.url.slice(1);
-    if (!/^[a-z0-9-]+(?:\/[a-z0-9-]+)*\.[a-z0-9]+$/.test(name))
-      return res.writeHead(400).end();
-    const file = join(root, name);
-    if (req.method === "PUT" && /^upload-\d+\.mp4$/.test(name)) {
+    if (req.method === "PUT") {
+      const file = uploads.get(req.url);
+      if (!file) return res.writeHead(404).end();
+      uploads.delete(req.url);
       await pipeline(req, createWriteStream(file, { flags: "wx" }));
       return res.writeHead(201).end();
     }
-    if (req.method === "GET") return res.end(await readFile(file));
+    if (req.method === "GET") {
+      const file = objects.get(req.url);
+      if (!file) return res.writeHead(404).end();
+      return res.end(await readFile(file));
+    }
     res.writeHead(405).end();
   } catch {
     res.writeHead(500).end();
@@ -121,6 +131,10 @@ try {
       objects: 0,
       storedBytes: 0,
     };
+    const input = join(root, name);
+    uploads.set("/" + name, input);
+    objects.clear();
+    assert.equal((await fetch(url + "source.mp4", { headers })).status, 404);
     let t = now();
     const put = await fetch(url + name, {
       headers: { ...headers, "content-length": String(row.sourceBytes) },
@@ -130,7 +144,10 @@ try {
     });
     assert.equal(put.status, 201);
     row.uploadMs = elapsed(t);
-    const input = join(root, name);
+    assert.equal(
+      (await fetch(url + name, { headers, method: "PUT" })).status,
+      404,
+    );
     assert.equal(hash(await readFile(input)), hash(await readFile(src)));
     let key,
       writeMs = 0;
@@ -145,6 +162,7 @@ try {
             await store.put(path, file, type, signal);
             writeMs += now() - start;
             files.set(path, file);
+            objects.set("/" + path, join(root, path));
           },
         },
         encryption: {

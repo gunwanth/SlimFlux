@@ -10,6 +10,7 @@ const listing = revision
   ? git("ls-tree", "-rz", revision)
   : git("ls-files", "--stage", "-z");
 const files = new Map();
+const blobs = [];
 for (const row of listing.split("\0").filter(Boolean)) {
   const match = /^(100644) (?:blob )?([a-f0-9]+)(?: 0)?\t([\w./-]+)$/.exec(row);
   assert(match, "Unexpected executable, link, conflict or filename");
@@ -26,11 +27,32 @@ for (const row of listing.split("\0").filter(Boolean)) {
     ),
     path + ": private or generated file",
   );
+  blobs.push({ sha, path });
+}
+// One bounded Git process for all blobs keeps hooks fast on Windows.
+const data = execFileSync("git", ["cat-file", "--batch"], {
+  input: blobs.map(({ sha }) => sha + "\n").join(""),
+  maxBuffer: 16 * 1024 * 1024,
+});
+let offset = 0;
+for (const { sha, path } of blobs) {
+  const end = data.indexOf(10, offset);
+  assert(end >= offset, "Missing Git response");
+  const [oid, type, length] = data
+    .toString("ascii", offset, end)
+    .trim()
+    .split(" ");
   assert(
-    Number(git("cat-file", "-s", sha)) < 1000000,
-    path + ": oversized blob",
+    oid === sha && type === "blob" && Number(length) < 1000000,
+    path + ": invalid or oversized blob",
   );
-  const text = git("cat-file", "blob", sha);
+  const start = end + 1;
+  offset = start + Number(length);
+  assert(data[offset] === 10, "Truncated Git blob");
+  const text = new TextDecoder("utf-8", { fatal: true }).decode(
+    data.subarray(start, offset),
+  );
+  offset++;
   inspectText(path, text);
   files.set(path, text);
 }
