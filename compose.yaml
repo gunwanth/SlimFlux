@@ -1,0 +1,38 @@
+services:
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redis-data:/data
+    networks: [jobs]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 2s
+      retries: 10
+    restart: unless-stopped
+  worker:
+    build: .
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 2m
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      REDIS_HOST: redis
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-1}
+    networks: [jobs]
+    volumes:
+      - media:/data
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+networks:
+  jobs:
+    internal: true
+volumes:
+  redis-data:
+  media:

@@ -1,0 +1,101 @@
+{
+  "name": "@slimflux/video-auth",
+  "version": "0.1.0-alpha.0",
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist"
+  ],
+  "types": "./dist/index.d.ts",
+  "exports": {
+    "./local": {
+      "import": {
+        "types": "./dist/local.d.ts",
+        "default": "./dist/local.js"
+      },
+      "require": {
+        "types": "./dist/local.d.cts",
+        "default": "./dist/local.cjs"
+      }
+    },
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./azure": {
+      "import": {
+        "types": "./dist/azure.d.ts",
+        "default": "./dist/azure.js"
+      },
+      "require": {
+        "types": "./dist/azure.d.cts",
+        "default": "./dist/azure.cjs"
+      }
+    },
+    "./aws": {
+      "import": {
+        "types": "./dist/aws.d.ts",
+        "default": "./dist/aws.js"
+      },
+      "require": {
+        "types": "./dist/aws.d.cts",
+        "default": "./dist/aws.cjs"
+      }
+    },
+    "./edge": {
+      "import": {
+        "types": "./dist/edge.d.ts",
+        "default": "./dist/edge.js"
+      },
+      "require": {
+        "types": "./dist/edge.d.cts",
+        "default": "./dist/edge.cjs"
+      }
+    }
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsup --config ../../tsup.config.ts",
+    "prepack": "npm run build"
+  },
+  "peerDependencies": {
+    "@azure/storage-blob": "^12.34.0",
+    "@aws-sdk/cloudfront-signer": "^3.1185.0",
+    "@aws-sdk/client-s3": "^3.1191.0",
+    "@aws-sdk/s3-request-presigner": "^3.1191.0"
+  },
+  "peerDependenciesMeta": {
+    "@azure/storage-blob": {
+      "optional": true
+    },
+    "@aws-sdk/cloudfront-signer": {
+      "optional": true
+    },
+    "@aws-sdk/client-s3": {
+      "optional": true
+    },
+    "@aws-sdk/s3-request-presigner": {
+      "optional": true
+    }
+  },
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "publishConfig": {
+    "access": "public"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gunwanth/SlimFlux.git",
+    "directory": "packages/auth"
+  },
+  "description": "Issue scoped viewer sessions and authorize private HLS media and key requests."
+}

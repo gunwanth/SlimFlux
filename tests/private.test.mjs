@@ -1,0 +1,202 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { mkdtemp, writeFile, mkdir, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { assetId, isUuid, sessions } from "@slimflux/video-auth";
+import { mediaPath } from "@slimflux/video-auth/edge";
+import { localPlayback } from "@slimflux/video-auth/local";
+import { azurePlayback } from "@slimflux/video-auth/azure";
+import { BlobServiceClient } from "@azure/storage-blob";
+
+const req = (path, cookie = "") =>
+  new Request("https://watch.example" + path, { headers: { cookie } });
+const login = (asset, identity = "valid") =>
+  new Request("https://watch.example/session/" + asset, {
+    method: "POST",
+    headers: { authorization: identity },
+  });
+function fixture() {
+  let now = Date.now(),
+    revoked = false;
+  const asset = assetId(),
+    keyId = assetId(),
+    key = randomBytes(16);
+  const auth = sessions(randomBytes(32), () => now);
+  const policy = {
+    auth,
+    ttlSeconds: 30,
+    identify: async (request) =>
+      request.headers.get("authorization") === "valid" ? "alice" : null,
+    canView: async (subject, id, session) =>
+      !revoked &&
+      subject === "alice" &&
+      id === asset &&
+      (!session || isUuid(session)),
+  };
+  return {
+    asset,
+    keyId,
+    key,
+    policy,
+    revoke: () => {
+      revoked = true;
+    },
+    expire: () => {
+      now += 30001;
+    },
+  };
+}
+test("UUID syntax, variant and version checks apply before issuance, media and key lookup", async () => {
+  const {
+    asset,
+    policy: { auth },
+  } = fixture();
+  const { claims, token } = await auth.issue(asset, "user", "viewer");
+  assert.ok(isUuid(claims.session) && claims.session !== asset);
+  for (const bad of [
+    "",
+    null,
+    "-".repeat(36),
+    "00000000-0000-0000-0000-000000000000",
+    asset.slice(0, 14) + "f" + asset.slice(15),
+    asset.slice(0, 19) + "0" + asset.slice(20),
+  ]) {
+    assert.equal(isUuid(bad), false);
+    assert.equal(mediaPath("/" + bad + "/master.m3u8"), undefined);
+    await assert.rejects(auth.issue(bad, "user", "viewer"));
+    assert.equal(
+      (await auth.keyResponse(token, asset, bad, async () => assert.fail()))
+        .status,
+      403,
+    );
+  }
+});
+test("worker output requires viewer entitlement and the exact asset/key pair", async () => {
+  const root = await mkdtemp(join(tmpdir(), "private-vod-"));
+  const { asset, keyId, key, policy, revoke } = fixture();
+  try {
+    const dir = join(root, asset);
+    await mkdir(join(dir, "media"), { recursive: true });
+    await writeFile(join(dir, "media", "master.m3u8"), "#EXTM3U\n");
+    await writeFile(
+      join(dir, "result.json"),
+      JSON.stringify({ manifest: asset + "/master.m3u8", keyId }),
+    );
+    await writeFile(join(dir, keyId + ".key"), key);
+    const handle = localPlayback(root, policy);
+    assert.equal((await handle(login(asset, "invalid"))).status, 403);
+    assert.equal((await handle(login(assetId()))).status, 403);
+    const session = await handle(login(asset));
+    assert.equal(session.status, 200);
+    const header = session.headers.get("set-cookie");
+    assert.match(header, /HttpOnly.*SameSite=Strict.*Secure/);
+    const cookie = header.split(";")[0];
+    const master = "/" + asset + "/master.m3u8",
+      keyPath = "/keys/" + asset + "/" + keyId;
+    for (const bad of [
+      "",
+      cookie + "X",
+      "vod=" + (await policy.auth.issue(asset, "alice", "upload")).token,
+    ]) {
+      for (const path of [master, keyPath])
+        assert.equal((await handle(req(path, bad))).status, 403);
+    }
+    for (const path of [
+      "/" + assetId() + "/master.m3u8",
+      "/" + asset + "/result.json",
+      "/" + asset + "/" + keyId + ".key",
+      "/keys/" + asset + "/" + assetId(),
+      "/keys/" + assetId() + "/" + keyId,
+    ]) {
+      assert.equal((await handle(req(path, cookie))).status, 403);
+    }
+    assert.equal(await (await handle(req(master, cookie))).text(), "#EXTM3U\n");
+    const response = await handle(req(keyPath, cookie));
+    assert.match(response.headers.get("cache-control"), /no-store/);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), key);
+    revoke();
+    for (const path of [master, keyPath])
+      assert.equal((await handle(req(path, cookie))).status, 403);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+test("Azure SDK signs exact private HLS blobs after authorization and keeps SAS server-side", async () => {
+  const { asset, keyId, key, policy, expire } = fixture();
+  const service = new BlobServiceClient(
+    "https://slimfluxtest.blob.core.windows.net",
+  );
+  let grants = 0;
+  service.getUserDelegationKey = async (signedStartsOn, signedExpiresOn) => {
+    grants++;
+    return {
+      signedObjectId: assetId(),
+      signedTenantId: assetId(),
+      signedStartsOn,
+      signedExpiresOn,
+      signedService: "b",
+      signedVersion: "2023-11-03",
+      value: randomBytes(32).toString("base64"),
+    };
+  };
+  const origins = [];
+  const handle = azurePlayback(
+    service,
+    "private",
+    {
+      ...policy,
+      readKey: async (a, k) => (a === asset && k === keyId ? key : undefined),
+    },
+    async (url, options) => {
+      origins.push({ url: new URL(url), options });
+      return new Response("fixture", { headers: { location: url } });
+    },
+  );
+  const session = await handle(login(asset)),
+    { expiresAt } = await session.json();
+  const cookie = session.headers.get("set-cookie").split(";")[0];
+  const path = "/" + asset + "/master.m3u8";
+  assert.equal((await handle(req(path))).status, 403);
+  assert.equal(
+    (await handle(req("/" + assetId() + "/master.m3u8", cookie))).status,
+    403,
+  );
+  assert.equal(
+    (await handle(req("/keys/" + asset + "/" + keyId, cookie))).status,
+    200,
+  );
+  assert.equal(grants, 0);
+  for (const suffix of [
+    "master.m3u8",
+    "240/index.m3u8",
+    "240/init.mp4",
+    "240/seg0.m4s",
+  ]) {
+    const object = "/" + asset + "/" + suffix;
+    const response = await handle(req(object + "?sig=untrusted", cookie));
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.has("location"), false);
+    assert.match(response.headers.get("cache-control"), /no-store/);
+    const { url, options } = origins.at(-1),
+      q = url.searchParams;
+    assert.equal(url.pathname, "/private" + object);
+    assert.equal(options.redirect, "error");
+    assert.equal(q.get("sr"), "b");
+    assert.equal(q.get("sp"), "r");
+    assert.equal(q.get("spr"), "https");
+    assert.ok(q.get("skoid") && q.get("sig") && q.get("sig") !== "untrusted");
+    assert.ok(
+      Date.parse(q.get("se")) <= expiresAt &&
+        Date.parse(q.get("se")) > Date.now(),
+    );
+  }
+  expire();
+  assert.equal((await handle(req(path, cookie))).status, 403);
+  assert.equal(
+    (await handle(req("/keys/" + asset + "/" + keyId, cookie))).status,
+    403,
+  );
+  assert.equal(origins.length, 4);
+});

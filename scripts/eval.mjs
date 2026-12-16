@@ -1,0 +1,243 @@
+import "./media-env.mjs";
+// Local benchmark only. The loopback fixture is not a production upload API.
+import { ChildProcess, execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { createHash, createDecipheriv, randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import { createReadStream, createWriteStream } from "node:fs";
+import {
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+  mkdir,
+} from "node:fs/promises";
+import { pipeline } from "node:stream/promises";
+import { cpus, tmpdir } from "node:os";
+import { join, basename } from "node:path";
+import assert from "node:assert/strict";
+import { doctor, local, processVideo, mediaTools } from "@slimflux/video-server";
+
+const run = promisify(execFile);
+const { ffmpeg } = mediaTools();
+const now = () => performance.now();
+const elapsed = (t) => Math.round(now() - t);
+const hash = (b) => createHash("sha256").update(b).digest("hex");
+const report = {
+  date: new Date().toISOString(),
+  cpu: cpus()[0].model,
+  node: process.version,
+  tools: await doctor(),
+  ffmpeg: (await run(ffmpeg, ["-version"], { windowsHide: true })).stdout
+    .split("\n")[0]
+    .trim(),
+  runs: [],
+};
+const root = await mkdtemp(join(tmpdir(), "slimflux-eval-"));
+const store = local(root);
+const token = randomUUID();
+const server = createServer(async (req, res) => {
+  try {
+    if (req.headers.authorization !== token) return res.writeHead(403).end();
+    const name = req.url.slice(1);
+    if (!/^[a-z0-9-]+(?:\/[a-z0-9-]+)*\.[a-z0-9]+$/.test(name))
+      return res.writeHead(400).end();
+    const file = join(root, name);
+    if (req.method === "PUT" && /^upload-\d+\.mp4$/.test(name)) {
+      await pipeline(req, createWriteStream(file, { flags: "wx" }));
+      return res.writeHead(201).end();
+    }
+    if (req.method === "GET") return res.end(await readFile(file));
+    res.writeHead(405).end();
+  } catch {
+    res.writeHead(500).end();
+  }
+});
+
+// Observe actual child lifetimes only inside this standalone benchmark.
+const spawn = ChildProcess.prototype.spawn;
+async function profile(job, row) {
+  ChildProcess.prototype.spawn = function (options) {
+    const start = now();
+    this.once("exit", () => {
+      const ms = elapsed(start);
+      if (options.args.includes("-show_streams")) row.probeMs = ms;
+      else row.encodeMs[basename(options.cwd)] = ms;
+    });
+    return spawn.call(this, options);
+  };
+  try {
+    return await processVideo(job);
+  } finally {
+    ChildProcess.prototype.spawn = spawn;
+  }
+}
+try {
+  await new Promise((ok, fail) =>
+    server.once("error", fail).listen(0, "127.0.0.1", ok),
+  );
+  const url = "http://127.0.0.1:" + server.address().port + "/";
+  const headers = { authorization: token };
+  for (const [width, height] of [
+    [640, 360],
+    [1280, 720],
+    [1920, 1080],
+  ]) {
+    const src = join(root, "source.mp4"),
+      name = "upload-" + height + ".mp4";
+    await run(
+      ffmpeg,
+      [
+        "-y",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=" + width + "x" + height + ":rate=30",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=400",
+        "-t",
+        "12",
+        "-c:v",
+        "libx264",
+        "-threads",
+        "2",
+        "-preset",
+        "ultrafast",
+        "-c:a",
+        "aac",
+        src,
+      ],
+      { windowsHide: true },
+    );
+    const row = {
+      height,
+      sourceBytes: (await stat(src)).size,
+      encodeMs: {},
+      objects: 0,
+      storedBytes: 0,
+    };
+    let t = now();
+    const put = await fetch(url + name, {
+      headers: { ...headers, "content-length": String(row.sourceBytes) },
+      method: "PUT",
+      duplex: "half",
+      body: createReadStream(src),
+    });
+    assert.equal(put.status, 201);
+    row.uploadMs = elapsed(t);
+    const input = join(root, name);
+    assert.equal(hash(await readFile(input)), hash(await readFile(src)));
+    let key,
+      writeMs = 0;
+    const files = new Map();
+    t = now();
+    const result = await profile(
+      {
+        input,
+        storage: {
+          async put(path, file, type, signal) {
+            const start = now();
+            await store.put(path, file, type, signal);
+            writeMs += now() - start;
+            files.set(path, file);
+          },
+        },
+        encryption: {
+          uri: (a, k) => "/keys/" + a + "/" + k,
+          async save(a, k, b) {
+            key = b;
+          },
+        },
+      },
+      row,
+    );
+    row.processMs = elapsed(t);
+    row.writeMs = Math.round(writeMs);
+    row.ffmpegMs = Object.values(row.encodeMs).reduce((a, b) => a + b, 0);
+    assert.equal(Object.keys(row.encodeMs).length, result.levels.length);
+    assert.ok(row.probeMs >= 0);
+    row.otherMs = row.processMs - row.ffmpegMs - row.probeMs - row.writeMs;
+    row.duration = result.meta.duration;
+    row.objects = files.size;
+    assert.equal([...files.keys()].at(-1), result.manifest);
+    const retrieved = new Map();
+    t = now();
+    for (const path of files.keys()) {
+      const r = await fetch(url + path, { headers });
+      assert.equal(r.status, 200);
+      const data = Buffer.from(await r.arrayBuffer());
+      row.storedBytes += data.length;
+      retrieved.set(path, data);
+    }
+    row.retrieveMs = elapsed(t);
+    for (const [path, bytes] of retrieved)
+      assert.equal(hash(bytes), hash(await readFile(join(root, path))));
+    row.decodedLevels = 0;
+    row.frames = {};
+    async function countFrames(file) {
+      const { stdout } = await run(
+        ffmpeg,
+        [
+          "-v",
+          "error",
+          "-xerror",
+          "-threads",
+          "2",
+          "-i",
+          file,
+          "-fps_mode",
+          "passthrough",
+          "-progress",
+          "pipe:1",
+          "-f",
+          "null",
+          "-",
+        ],
+        { windowsHide: true },
+      );
+      return Number([...stdout.matchAll(/^frame=(\d+)/gm)].at(-1)?.[1]);
+    }
+    row.sourceFrames = await countFrames(input);
+    for (const level of result.levels) {
+      const prefix = result.assetId + "/" + level.height + "/";
+      const list = retrieved.get(prefix + "index.m3u8").toString();
+      const parts = [retrieved.get(prefix + "init.mp4")];
+      const ivs = [...list.matchAll(/IV=0x(\w+)/g)];
+      const names = list.split("\n").filter((line) => line.endsWith(".m4s"));
+      assert.ok(ivs.length > 0 && ivs.length === names.length);
+      for (const [i, segment] of names.entries()) {
+        const d = createDecipheriv(
+          "aes-128-cbc",
+          key,
+          Buffer.from(ivs[i][1], "hex"),
+        );
+        parts.push(d.update(retrieved.get(prefix + segment)), d.final());
+      }
+      const decoded = join(root, "check.mp4");
+      await writeFile(decoded, Buffer.concat(parts));
+      row.frames[level.height] = await countFrames(decoded);
+      assert.ok(row.frames[level.height] > 0);
+      row.decodedLevels++;
+    }
+    row.frameMatch = Object.values(row.frames).every(
+      (count) => count === row.sourceFrames,
+    );
+    report.runs.push(row);
+    console.log(row);
+    await mkdir("results", { recursive: true });
+    await writeFile(
+      "results/eval.json",
+      JSON.stringify(report, null, 2) + "\n",
+    );
+  }
+  if (report.runs.some((row) => !row.frameMatch)) process.exitCode = 1;
+} finally {
+  server.closeAllConnections();
+  server.close();
+  await rm(root, { recursive: true, force: true });
+}

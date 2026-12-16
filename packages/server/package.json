@@ -1,0 +1,91 @@
+{
+  "name": "@slimflux/video-server",
+  "version": "0.1.0-alpha.0",
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist"
+  ],
+  "types": "./dist/index.d.ts",
+  "exports": {
+    "./queue": {
+      "import": {
+        "types": "./dist/queue.d.ts",
+        "default": "./dist/queue.js"
+      },
+      "require": {
+        "types": "./dist/queue.d.cts",
+        "default": "./dist/queue.cjs"
+      }
+    },
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./azure": {
+      "import": {
+        "types": "./dist/azure.d.ts",
+        "default": "./dist/azure.js"
+      },
+      "require": {
+        "types": "./dist/azure.d.cts",
+        "default": "./dist/azure.cjs"
+      }
+    },
+    "./s3": {
+      "import": {
+        "types": "./dist/s3.d.ts",
+        "default": "./dist/s3.js"
+      },
+      "require": {
+        "types": "./dist/s3.d.cts",
+        "default": "./dist/s3.cjs"
+      }
+    }
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsup --config ../../tsup.config.ts",
+    "prepack": "npm run build"
+  },
+  "peerDependencies": {
+    "@aws-sdk/client-s3": "^3.1191.0",
+    "@azure/storage-blob": "^12.34.0",
+    "bullmq": "^5.81.6"
+  },
+  "peerDependenciesMeta": {
+    "bullmq": {
+      "optional": true
+    },
+    "@azure/storage-blob": {
+      "optional": true
+    },
+    "@aws-sdk/client-s3": {
+      "optional": true
+    }
+  },
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@seankit/ffmpeg": "9.0.2",
+    "@seankit/ffprobe": "9.0.2"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gunwanth/SlimFlux.git",
+    "directory": "packages/server"
+  },
+  "description": "Process MP4 video into adaptive HLS with FFmpeg, optional AES-128 and pluggable storage."
+}

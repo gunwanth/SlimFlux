@@ -1,0 +1,14 @@
+**
+!Dockerfile
+!package.json
+!package-lock.json
+!tsconfig.json
+!tsup.config.ts
+!packages/
+!packages/*/
+!packages/*/package.json
+!packages/server/tsconfig.json
+!packages/server/src/
+!packages/server/src/**/*.ts
+!deploy/
+!deploy/*.mjs

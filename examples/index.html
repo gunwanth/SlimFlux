@@ -1,0 +1,81 @@
+<!doctype html><meta charset="utf-8" /><meta
+  name="viewport"
+  content="width=device-width,initial-scale=1"
+/>
+<link rel="icon" href="data:," /><title>SlimFlux · Local VOD</title>
+<style>
+  body {
+    background: #12171d;
+    color: white;
+    font: 16px system-ui;
+    margin: 6vh auto;
+    width: min(90%, 980px);
+  }
+  video {
+    width: 100%;
+    background: black;
+    aspect-ratio: 16/9;
+  }
+  select {
+    padding: 7px;
+  }
+  p {
+    color: #92dbc9;
+  }
+</style>
+<h1>Private video</h1>
+<video controls playsinline></video>
+<p id="status">Loading…</p>
+<label
+  >Quality
+  <select>
+    <option value="-1">Auto</option>
+  </select></label
+>
+<script type="importmap">
+  { "imports": { "hls.js": "/hls.js" } }
+</script>
+<script type="module">
+  import { mount } from "/player.js";
+  const access = location.hash.slice(1);
+  if (access) history.replaceState(null, "", location.pathname);
+  if (window.MediaSource) await import("hls.js");
+  const video = document.querySelector("video"),
+    select = document.querySelector("select"),
+    status = document.querySelector("p");
+  const onError = (e) => {
+    console.error(e);
+    status.textContent = "Playback failed";
+  };
+  try {
+    if (!access)
+      throw Error("Use the private link printed by the demo server.");
+    const player = await mount(video, {
+      refresh: async () => {
+        const response = await fetch("/session", {
+          method: "POST",
+          headers: { authorization: "Bearer " + access },
+        });
+        if (!response.ok) throw Error("Access denied");
+        return response.json();
+      },
+      onError,
+      onBuffer: (detail) =>
+        video.dispatchEvent(new CustomEvent("slimfluxbuffer", { detail })),
+      onQuality: (i) =>
+        (status.textContent = player.levels()[i] + "p · Encrypted HLS"),
+    });
+    video.onloadedmetadata = () => {
+      player.levels().forEach((h, i) => select.add(new Option(h + "p", i)));
+      select.disabled = !player.levels().length;
+      status.textContent = "Ready · Encrypted HLS";
+    };
+    select.onchange = () => player.quality(Number(select.value));
+    window.addEventListener("pagehide", player.destroy);
+  } catch (e) {
+    onError(e);
+    if (!access)
+      status.textContent =
+        "Open the full private link printed by the local server.";
+  }
+</script>

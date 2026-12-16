@@ -1,0 +1,123 @@
+import {
+  Queue,
+  Worker,
+  type ConnectionOptions,
+  UnrecoverableError,
+} from "bullmq";
+
+export interface QueueConfig {
+  connection: ConnectionOptions;
+  name?: string;
+}
+export type VideoTask = { assetId: string };
+export type VideoResult = {
+  manifest: string;
+  keyId?: string;
+  heights: number[];
+};
+export type Processor = (
+  task: VideoTask,
+  progress: (percent: number) => Promise<void>,
+  signal?: AbortSignal,
+) => Promise<VideoResult>;
+const defaultName = "slimflux-vod";
+function validate(id: string) {
+  if (
+    typeof id !== "string" ||
+    !/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(
+      id,
+    )
+  )
+    throw new UnrecoverableError("Expected a lowercase asset UUID");
+}
+export function createVideoQueue({
+  connection,
+  name = defaultName,
+}: QueueConfig) {
+  const queue = new Queue<VideoTask, VideoResult, "transcode">(name, {
+    connection,
+    defaultJobOptions: {
+      attempts: 3,
+      backoff: { type: "exponential", delay: 2000 },
+      removeOnComplete: { age: 86400, count: 1000 },
+      removeOnFail: { age: 604800, count: 500 },
+    },
+  });
+  return {
+    queue,
+    async enqueue(assetId: string) {
+      validate(assetId);
+      await queue.add("transcode", { assetId }, { jobId: assetId });
+      return assetId;
+    },
+    async status(assetId: string) {
+      validate(assetId);
+      const job = await queue.getJob(assetId);
+      if (!job) return null;
+      const state = await job.getState();
+      return {
+        assetId,
+        state,
+        progress: job.progress,
+        attempts: job.attemptsMade,
+        result: state === "completed" ? job.returnvalue : undefined,
+      };
+    },
+    // A short shared snapshot bounds Redis polling from multiple dashboards.
+    async load(fresh = false): Promise<Record<string, number>> {
+      const client = await queue.client;
+      const key = queue.toKey("load-snapshot");
+      const cached = fresh ? null : await client.get(key);
+      if (cached) return JSON.parse(cached);
+      const counts = await queue.getJobCounts(
+        "waiting",
+        "active",
+        "delayed",
+        "completed",
+        "failed",
+      );
+      await client.set(key, JSON.stringify(counts), { PX: 1000 });
+      return counts;
+    },
+    close: () => queue.close(),
+  };
+}
+
+export function createVideoWorker(
+  {
+    connection,
+    name = defaultName,
+    concurrency = 1,
+  }: QueueConfig & { concurrency?: number },
+  process: Processor,
+) {
+  if (!Number.isSafeInteger(concurrency) || concurrency < 1)
+    throw Error("Invalid worker concurrency");
+  return new Worker<VideoTask, VideoResult, "transcode">(
+    name,
+    async (job, _token, signal) => {
+      validate(job.data?.assetId);
+      if (job.name !== "transcode" || job.data.assetId !== job.id)
+        throw new UnrecoverableError("Invalid video job");
+      const progress = async (percent: number) => {
+        if (!Number.isInteger(percent) || percent < 0 || percent > 100)
+          throw Error("Progress must be 0–100");
+        await job.updateProgress(percent);
+      };
+      await progress(0);
+      const result = await process(
+        { assetId: job.data.assetId },
+        progress,
+        signal,
+      );
+      await progress(100);
+      // Never serialize arbitrary processor state or encryption keys into Redis.
+      return {
+        manifest: result.manifest,
+        heights: result.heights,
+        keyId: result.keyId,
+      };
+    },
+    { connection, concurrency },
+  );
+}

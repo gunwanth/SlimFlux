@@ -1,0 +1,21 @@
+import { defineConfig } from "tsup";
+import { readFileSync } from "node:fs";
+
+// Each workspace runs tsup with its own directory as cwd.
+const pkg = JSON.parse(readFileSync("package.json", "utf8"));
+export default defineConfig({
+  entry: Object.keys(pkg.exports).map((path) =>
+    path === "." ? "src/index.ts" : "src/" + path.slice(2) + ".ts",
+  ),
+  target: "es2022",
+  platform: pkg.name.endsWith("playback") ? "browser" : "node",
+  external: [
+    ...Object.keys(pkg.peerDependencies),
+    ...Object.keys(pkg.dependencies ?? {}),
+  ],
+  format: ["esm", "cjs"],
+  outExtension: ({ format }) => ({ js: format === "esm" ? ".js" : ".cjs" }),
+  clean: true,
+  splitting: false,
+  dts: true,
+});
