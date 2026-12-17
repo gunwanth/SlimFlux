@@ -10,10 +10,66 @@ import {
   privatePlayback,
   rateLimit,
   authorizeMedia,
+  signedPlayback,
 } from "@slimflux/video-auth/edge";
 import { localPlayback } from "@slimflux/video-auth/local";
 import { azurePlayback } from "@slimflux/video-auth/azure";
 import { BlobServiceClient } from "@azure/storage-blob";
+import { s3Origin } from "@slimflux/video-auth/aws";
+import { S3Client } from "@aws-sdk/client-s3";
+
+test("S3 and R2 proxy only signed, authorized UUID objects without returning the signature", async () => {
+  const { asset, policy, revoke } = fixture();
+  const cookie =
+    "vod=" + (await policy.auth.issue(asset, "alice", "viewer", 60)).token;
+  const path = "/" + asset + "/240/seg0.m4s";
+  for (const endpoint of [
+    "https://s3.us-east-1.amazonaws.com",
+    "https://" + "a".repeat(32) + ".r2.cloudflarestorage.com",
+  ]) {
+    const client = new S3Client({
+      endpoint,
+      region: "us-east-1",
+      forcePathStyle: true,
+      credentials: { accessKeyId: "fixture", secretAccessKey: "fixture" },
+    });
+    const requests = [];
+    const handle = signedPlayback(
+      s3Origin(client, "private"),
+      { ...policy, readKey: assert.fail },
+      async (url, options) => {
+        requests.push(new URL(url));
+        assert.equal(options.redirect, "error");
+        return new Response("media", { headers: { location: url } });
+      },
+    );
+    try {
+      assert.equal((await handle(req(path))).status, 403);
+      assert.equal(
+        (await handle(req("/" + assetId() + "/master.m3u8", cookie))).status,
+        403,
+      );
+      assert.equal(requests.length, 0);
+      const result = await handle(req(path + "?sig=untrusted", cookie));
+      assert.equal(result.status, 200);
+      assert.equal(result.headers.has("location"), false);
+      assert.equal(await result.text(), "media");
+      assert.equal(requests[0].pathname, "/private" + path);
+      assert.ok(requests[0].searchParams.get("X-Amz-Signature"));
+      assert.equal(requests[0].searchParams.has("sig"), false);
+      assert.ok(Number(requests[0].searchParams.get("X-Amz-Expires")) <= 60);
+    } finally {
+      client.destroy();
+    }
+  }
+  revoke();
+  const blocked = signedPlayback(
+    { sign: assert.fail },
+    { ...policy, readKey: assert.fail },
+    assert.fail,
+  );
+  assert.equal((await blocked(req(path, cookie))).status, 403);
+});
 
 test("1000 parallel unauthorized sessions reserve only ten lookups, including rotated assets", async () => {
   let now = 1000,

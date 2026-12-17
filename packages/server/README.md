@@ -1,6 +1,6 @@
 # @slimflux/video-server
 
-Both probe and processVideo accept `limits: { maxBytes, maxSeconds, maxPixels }`. Defaults are 32 GiB, six hours and 8192 × 4320 pixels per source frame. File size is checked before probing. Duration and frame area are checked before transcoding. Set lower limits for public uploads and enforce streaming body caps at ingress. Keep worker CPU, memory and disk quotas because source metadata alone cannot bound decoding cost. Queue and S3 peers load on first use.
+`probe`, `processVideo` and `processUpload` accept `limits: { maxBytes, maxSeconds, maxPixels }`. Defaults are 100 GiB, six hours and 8192 × 4320 pixels per source frame. Enforce quotas at ingress too. Pass a raw binary async iterable as `body` instead of `input` to processUpload. It stages to disk, checks optional contentLength against actual bytes, then encodes. Set crf from 18 to 32 (default 24). Inspect result.compression for actual totals. [Shell, cloud and framework examples](https://github.com/gunwanth/SlimFlux/blob/main/INTEGRATION.md)
 
 Turn a local video into a master playlist and aligned fragmented MP4 renditions. Use this package in a Node.js server or a worker. [Workspace setup](https://github.com/gunwanth/SlimFlux#quick-start) · [API reference](https://github.com/gunwanth/SlimFlux/blob/main/API.md)
 

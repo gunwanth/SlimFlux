@@ -6,15 +6,15 @@ The private root package orchestrates workspaces. Each workspace manifest lists 
 
 | Import or require path | Runtime API | Dependencies and calls |
 | --- | --- | --- |
-| @slimflux/video-server | mediaTools, doctor, probe, ladder, local, contentType, processVideo | npm-resolved FFmpeg and ffprobe processes, filesystem or supplied Storage.put |
+| @slimflux/video-server | mediaTools, doctor, probe, ladder, local, contentType, processVideo, processUpload, DEFAULT_MAX_BYTES | npm-resolved FFmpeg and ffprobe processes, filesystem or supplied Storage.put |
 | @slimflux/video-server/queue | createVideoQueue, createVideoWorker | Optional BullMQ peer. Redis-backed UUID jobs, progress, status, result retention and cached load counts. See [worker deployment](deploy/README.md). |
-| @slimflux/video-server/azure | azure(containerClient) | Caller supplies an Azure ContainerClient. Lists uncommitted blocks, stages missing 2 MiB blocks, commits then checks length. |
+| @slimflux/video-server/azure | azure(containerClient) | Lists uncommitted blocks, stages missing blocks (2 MiB minimum target, larger when needed for the block count), commits then checks length. |
 | @slimflux/video-server/s3 | s3(client,bucket), r2(account,bucket,credentials) | @aws-sdk/client-s3. PutObject up to 8 MiB, otherwise multipart create, upload, complete or abort on failure. R2 uses the S3-compatible endpoint. |
 | @slimflux/video-auth | assetId, isUuid, sessions | Web Crypto. issue, verify and keyResponse use supplied secret, clock and application key lookup. |
 | @slimflux/video-auth/local | localPlayback | Private Node gateway for the Docker worker output tree. Checks the asset and key pair in result.json. |
 | @slimflux/video-auth/azure | azureOrigin, azurePlayback | Signs a read-only SAS for an individual blob. The playback handler validates viewer access before signing and proxies the response. |
 | @slimflux/video-auth/aws | s3Origin, cloudFront | Presigns GetObject or creates asset-scoped viewer cookies. Requires the S3 client, request presigner and CloudFront signer peers. |
-| @slimflux/video-auth/edge | mediaPath, authorizeMedia, privatePlayback | Validates cookie and asset before invoking the supplied origin or cache callback. privatePlayback adds POST /session/{asset}, per-request authorization and private key delivery. |
+| @slimflux/video-auth/edge | mediaPath, authorizeMedia, privatePlayback, signedPlayback, rateLimit | Checks the session and UUID before fetching media. signedPlayback keeps object signatures server-side. See [provider and shell integration](INTEGRATION.md). |
 | @slimflux/video-playback | mount | Browser video element. Calls refresh initially and at 75% of remaining TTL. Uses hls.js with credentials or native HLS. Returns levels, quality and destroy. |
 
 ## Storage

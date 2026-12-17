@@ -9,6 +9,13 @@ export interface QueueConfig {
 }
 export type VideoTask = { assetId: string };
 export type VideoResult = {
+  compression?: {
+    inputBytes: number;
+    outputBytes: number;
+    savedPercent: number;
+    crf: number;
+    objects: number;
+  };
   manifest: string;
   keyId?: string;
   heights: number[];
@@ -114,6 +121,15 @@ export function createVideoWorker(
       // Never serialize arbitrary processor state or encryption keys into Redis.
       return {
         manifest: result.manifest,
+        ...(result.compression && {
+          compression: {
+            inputBytes: result.compression.inputBytes,
+            outputBytes: result.compression.outputBytes,
+            savedPercent: result.compression.savedPercent,
+            crf: result.compression.crf,
+            objects: result.compression.objects,
+          },
+        }),
         heights: result.heights,
         keyId: result.keyId,
       };
