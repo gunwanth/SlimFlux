@@ -21,7 +21,10 @@ services:
         condition: service_healthy
     environment:
       REDIS_HOST: redis
+      TMPDIR: /data/output
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-1}
+      SLIMFLUX_MAX_BYTES: ${SLIMFLUX_MAX_BYTES:-107374182400}
+      SLIMFLUX_CRF: ${SLIMFLUX_CRF:-24}
     networks: [jobs]
     volumes:
       - media:/data

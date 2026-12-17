@@ -14,6 +14,8 @@ import {
 } from "node:fs/promises";
 import { resolve, join, dirname } from "node:path";
 import { tmpdir } from "node:os";
+import { createWriteStream } from "node:fs";
+import { pipeline } from "node:stream/promises";
 import { path as packagedFFmpeg } from "@seankit/ffmpeg";
 import { path as packagedFFprobe } from "@seankit/ffprobe";
 const run = promisify(execFile);
@@ -80,9 +82,10 @@ export async function doctor(o: Tools = {}) {
     probe: p.stdout.split("\n")[0].trim(),
   };
 }
-export async function probe(input: string, o: Tools = {}) {
+export const DEFAULT_MAX_BYTES = 100 * 1024 ** 3;
+function limits(o: Tools) {
   const {
-    maxBytes = 32 * 1024 ** 3,
+    maxBytes = DEFAULT_MAX_BYTES,
     maxSeconds = 21600,
     maxPixels = 8192 * 4320,
   } = o.limits ?? {};
@@ -92,6 +95,10 @@ export async function probe(input: string, o: Tools = {}) {
     )
   )
     throw Error("Invalid media limits");
+  return { maxBytes, maxSeconds, maxPixels };
+}
+export async function probe(input: string, o: Tools = {}) {
+  const { maxBytes, maxSeconds, maxPixels } = limits(o);
   const file = await stat(input);
   if (!file.isFile()) throw Error("Expected a file");
   if (file.size > maxBytes) throw Error("Input exceeds byte limit");
@@ -198,7 +205,7 @@ export async function probe(input: string, o: Tools = {}) {
       nominalRate: v.r_frame_rate,
       fps: den > 0 && num > 0 ? num / den : undefined,
     },
-    sizeBytes: numeric(format.size),
+    sizeBytes: file.size,
     bitRate: numeric(format.bit_rate),
     encoder: format.tags?.encoder,
     format: format.format_name,
@@ -229,6 +236,8 @@ export interface Encryption {
   uri(asset: string, keyId: string): string;
 }
 export interface Job extends Tools {
+  /** H.264 constant rate factor. Higher values trade quality for size. */
+  crf?: number;
   input: string;
   storage: Storage;
   assetId?: string;
@@ -295,14 +304,68 @@ async function variantRates(dir: string, playlist: string) {
     average: Math.round(bits / seconds),
   };
 }
-export async function processVideo(o: Job) {
+function validateJob(o: Omit<Job, "input">) {
+  const crf = o.crf ?? 24;
+  if (!Number.isInteger(crf) || crf < 18 || crf > 32)
+    throw Error("Expected CRF 18–32");
   const asset = o.assetId ?? randomUUID();
   if (
+    typeof asset !== "string" ||
     !/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(
       asset,
     )
   )
     throw Error("Expected asset UUID");
+  return { asset, crf };
+}
+
+/** Pass the raw file stream after authentication, never multipart framing. */
+export async function processUpload(
+  o: Omit<Job, "input"> & {
+    body: AsyncIterable<Uint8Array>;
+    contentLength?: number;
+    stagingRoot?: string;
+  },
+) {
+  const { asset } = validateJob(o);
+  const { maxBytes } = limits(o);
+  const length = o.contentLength;
+  if (
+    length !== undefined &&
+    (!Number.isSafeInteger(length) || length <= 0 || length > maxBytes)
+  )
+    throw Error("Invalid upload length or input exceeds byte limit");
+  o.signal?.throwIfAborted();
+  const dir = await mkdtemp(
+    join(o.stagingRoot ?? tmpdir(), "slimflux-upload-"),
+  );
+  const input = join(dir, "source");
+  try {
+    let count = 0;
+    await pipeline(
+      o.body,
+      async function* (source) {
+        for await (const chunk of source) {
+          if (!(chunk instanceof Uint8Array))
+            throw Error("Expected binary video data");
+          count += chunk.byteLength;
+          if (count > maxBytes || (length !== undefined && count > length))
+            throw Error("Input exceeds byte limit or declared length");
+          yield chunk;
+        }
+      },
+      createWriteStream(input, { flags: "wx", mode: 0o600 }),
+      { signal: o.signal },
+    );
+    if (!count || (length !== undefined && count !== length))
+      throw Error("Incomplete upload");
+    return await processVideo({ ...o, assetId: asset, input });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+export async function processVideo(o: Job) {
+  const { asset, crf } = validateJob(o);
   const meta = await probe(o.input, o),
     levels = ladder(meta.width, meta.height);
   const audio = meta.audioTracks[0];
@@ -313,13 +376,19 @@ export async function processVideo(o: Job) {
   if (o.encryption && (!uri || /["\r\n]/.test(uri)))
     throw Error("Invalid key URI");
   const temp = await mkdtemp(join(tmpdir(), "slimflux-"));
-  const put = (name: string) =>
-    o.storage.put(
+  let outputBytes = 0,
+    objects = 0;
+  const put = async (name: string) => {
+    const { size } = await stat(join(temp, name));
+    await o.storage.put(
       asset + "/" + name,
       join(temp, name),
       contentType(name),
       o.signal,
     );
+    outputBytes += size;
+    objects++;
+  };
   try {
     let master = "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n";
     for (const { height: h, width: w, kbps: b } of levels) {
@@ -365,7 +434,7 @@ export async function processVideo(o: Job) {
           "-preset",
           "veryfast",
           "-crf",
-          "24",
+          String(crf),
           "-maxrate",
           b + "k",
           "-bufsize",
@@ -410,6 +479,7 @@ export async function processVideo(o: Job) {
       for (const file of await readdir(dir))
         if (file !== "index.m3u8") await put(h + "/" + file);
       await put(h + "/index.m3u8");
+      await rm(dir, { recursive: true, force: true });
       master +=
         "#EXT-X-STREAM-INF:BANDWIDTH=" +
         rates.peak +
@@ -429,6 +499,13 @@ export async function processVideo(o: Job) {
     await put("master.m3u8");
     return {
       assetId: asset,
+      compression: {
+        crf,
+        inputBytes: meta.sizeBytes,
+        outputBytes,
+        objects,
+        savedPercent: 100 * (1 - outputBytes / meta.sizeBytes),
+      },
       manifest: asset + "/master.m3u8",
       keyId: uri ? keyId : undefined,
       meta,

@@ -18,9 +18,143 @@ import {
   createVideoWorker,
 } from "@slimflux/video-server/queue";
 import { createRequire } from "node:module";
-import { stat } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { probe } from "@slimflux/video-server";
+import {
+  probe,
+  processUpload,
+  DEFAULT_MAX_BYTES,
+  mediaTools,
+} from "@slimflux/video-server";
+import { Readable } from "node:stream";
+import { execFileSync } from "node:child_process";
+import { createReadStream } from "node:fs";
+import {
+  mkdtemp,
+  readdir,
+  rm,
+  readFile,
+  stat,
+  truncate,
+  writeFile,
+} from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { localPlayback } from "@slimflux/video-auth/local";
+
+test("bounded streaming rejects overflows, truncation and cancellation without publishing", async () => {
+  assert.equal(DEFAULT_MAX_BYTES, 107374182400);
+  const root = await mkdtemp(join(tmpdir(), "slimflux-bounds-"));
+  try {
+    const job = { storage: { put: assert.fail }, stagingRoot: root };
+    let consumed = false;
+    async function* data() {
+      consumed = true;
+      yield Buffer.alloc(4);
+      yield Buffer.alloc(3);
+    }
+    await assert.rejects(
+      processUpload({
+        ...job,
+        body: data(),
+        contentLength: DEFAULT_MAX_BYTES + 1,
+      }),
+      /byte limit/,
+    );
+    await assert.rejects(
+      processUpload({ ...job, body: data(), crf: 35 }),
+      /CRF/,
+    );
+    assert.equal(consumed, false);
+    await assert.rejects(
+      processUpload({ ...job, body: data(), limits: { maxBytes: 6 } }),
+      /byte limit/,
+    );
+    await assert.rejects(
+      processUpload({ ...job, body: data(), contentLength: 8 }),
+      /Incomplete/,
+    );
+    await assert.rejects(
+      processUpload({ ...job, body: data(), contentLength: 5 }),
+      /declared/,
+    );
+    await assert.rejects(
+      processUpload({
+        ...job,
+        body: Readable.from([]),
+        signal: AbortSignal.abort(),
+      }),
+      { name: "AbortError" },
+    );
+    assert.deepEqual(await readdir(root), []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("streamed input publishes a UUID hierarchy and exact byte totals, direct local playback checks access", async () => {
+  const root = await mkdtemp(join(tmpdir(), "slimflux-stream-"));
+  try {
+    const input = join(root, "source.mp4"),
+      asset = assetId(),
+      out = join(root, "out");
+    execFileSync(mediaTools().ffmpeg, [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc2=size=320x240:rate=30",
+      "-t",
+      "2",
+      "-c:v",
+      "libx264",
+      "-preset",
+      "ultrafast",
+      input,
+    ]);
+    const length = (await stat(input)).size;
+    const video = await processUpload({
+      body: createReadStream(input, { highWaterMark: 4096 }),
+      assetId: asset,
+      contentLength: length,
+      limits: { maxBytes: length },
+      crf: 28,
+      storage: local(out),
+      stagingRoot: root,
+    });
+    assert.equal(video.manifest, asset + "/master.m3u8");
+    const objects = (
+      await readdir(join(out, asset), { recursive: true, withFileTypes: true })
+    ).filter((file) => file.isFile());
+    let total = 0;
+    for (const file of objects)
+      total += (await stat(join(file.parentPath, file.name))).size;
+    assert.equal(video.compression.outputBytes, total);
+    assert.equal(video.compression.inputBytes, length);
+    assert.equal(video.compression.objects, objects.length);
+    assert.equal(video.compression.crf, 28);
+    const auth = sessions(randomBytes(32));
+    const handle = localPlayback(out, {
+      layout: "direct",
+      auth,
+      identify: async () => "u",
+      canView: async (user) => user === "u",
+    });
+    const url = "https://app.example/" + video.manifest;
+    assert.equal((await handle(new Request(url))).status, 403);
+    const { token } = await auth.issue(asset, "u", "viewer");
+    const response = await handle(
+      new Request(url, { headers: { cookie: "vod=" + token } }),
+    );
+    assert.equal(response.status, 200);
+    assert.equal(
+      await response.text(),
+      await readFile(join(out, video.manifest), "utf8"),
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 import { s3Origin } from "@slimflux/video-auth/aws";
 test("reject unsafe player sessions before attaching and reject excessive input before probing", async () => {
   const input = fileURLToPath(import.meta.url);
@@ -191,7 +325,6 @@ test("S3 aborts failed multipart uploads", async () => {
       return { UploadId: "a" };
     },
   };
-  const { mkdtemp, truncate, writeFile, rm } = await import("node:fs/promises");
   const dir = await mkdtemp("multipart-");
   try {
     const file = dir + "/in";

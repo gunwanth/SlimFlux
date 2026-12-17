@@ -1,4 +1,3 @@
-import "./media-env.mjs";
 // Local benchmark only. The loopback fixture is not a production upload API.
 import { ChildProcess, execFile } from "node:child_process";
 import { promisify } from "node:util";

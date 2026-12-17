@@ -16,6 +16,8 @@
 
 ## Quick start
 
+See [100 GiB uploads, shell settings and framework imports](INTEGRATION.md) for streaming input, compression, Azure SAS, S3, R2, React and Next.js. The default cap applies to the source before compression.
+
 The demo needs Node.js 22 or later and npm. It generates a short video, builds an encrypted stream and starts a loopback server. No cloud account or Redis instance is required.
 
 ```sh
