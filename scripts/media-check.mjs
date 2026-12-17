@@ -1,6 +1,7 @@
-import "./media-env.mjs";
 import { probe, processVideo, local, mediaTools } from "@slimflux/video-server";
 import { execFile } from "node:child_process";
+import { createReadStream, createWriteStream } from "node:fs";
+import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import {
   mkdtemp,
@@ -114,13 +115,12 @@ try {
     assert.match(playlist, /#EXT-X-MAP:URI="init.mp4"/);
     const fragments = playlist.split("\n").filter((l) => l.endsWith(".m4s"));
     const output = join(temp, "variant.mp4");
-    await writeFile(
-      output,
-      Buffer.concat(
-        await Promise.all(
-          ["init.mp4", ...fragments].map((f) => readFile(join(dir, f))),
-        ),
-      ),
+    await pipeline(
+      (async function* () {
+        for (const file of ["init.mp4", ...fragments])
+          yield* createReadStream(join(dir, file));
+      })(),
+      createWriteStream(output),
     );
     const video = await inspect(output);
     assert.equal(video.meta.width, width);
@@ -146,12 +146,13 @@ try {
     variants.push({ ...video, fragments: fragments.length });
   }
   const bytes = objects.reduce((sum, x) => sum + x.bytes, 0);
+  assert.equal(job.compression.outputBytes, bytes);
   const report = {
     source,
     variants,
     objects,
     bytes,
-    savingsPercent: 100 * (1 - bytes / source.meta.sizeBytes),
+    savingsPercent: job.compression.savedPercent,
   };
   await mkdir("results", { recursive: true });
   await writeFile("results/media.json", JSON.stringify(report, null, 2) + "\n");

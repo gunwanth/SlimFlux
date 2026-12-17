@@ -1,4 +1,3 @@
-import "./media-env.mjs";
 import { doctor } from "@slimflux/video-server";
 
 try {

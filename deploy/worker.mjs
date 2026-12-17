@@ -18,6 +18,18 @@ import {
 import { join } from "node:path";
 const root = process.env.MEDIA_ROOT || "/data";
 const output = join(root, "output");
+const limits = {
+  maxBytes: Number(process.env.SLIMFLUX_MAX_BYTES ?? 107374182400),
+};
+const crf = Number(process.env.SLIMFLUX_CRF ?? 24);
+if (
+  !Number.isSafeInteger(limits.maxBytes) ||
+  limits.maxBytes < 1 ||
+  !Number.isInteger(crf) ||
+  crf < 18 ||
+  crf > 32
+)
+  throw Error("Invalid SLIMFLUX_MAX_BYTES or SLIMFLUX_CRF");
 await mkdir(output, { recursive: true });
 await doctor();
 const worker = createVideoWorker(
@@ -43,10 +55,12 @@ const worker = createVideoWorker(
     try {
       const disk = local(stage);
       let completed = 0;
-      const { width, height } = await probe(input, { signal });
+      const { width, height } = await probe(input, { signal, limits });
       const count = ladder(width, height).length;
       await progress(5);
       const video = await processVideo({
+        limits,
+        crf,
         assetId,
         input,
         signal,
@@ -68,6 +82,7 @@ const worker = createVideoWorker(
         },
       });
       const result = {
+        compression: video.compression,
         manifest: video.manifest,
         keyId: video.keyId,
         heights: video.levels.map((l) => l.height),

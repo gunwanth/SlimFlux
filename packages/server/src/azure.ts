@@ -19,9 +19,11 @@ export function azure(container: ContainerClient): Storage {
       const handle = await open(file, "r");
       try {
         const { size } = await handle.stat();
+        // Azure allows 50,000 committed blocks. Keep large inputs within that bound.
+        const blockSize = Math.max(2 * 1024 ** 2, Math.ceil(size / 50000));
         for (let pos = 0; pos < size;) {
           abortSignal?.throwIfAborted();
-          const bytes = Buffer.alloc(Math.min(2 * 1024 * 1024, size - pos));
+          const bytes = Buffer.alloc(Math.min(blockSize, size - pos));
           let offset = 0;
           while (offset < bytes.length) {
             const { bytesRead } = await handle.read(

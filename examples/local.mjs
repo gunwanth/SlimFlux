@@ -1,4 +1,3 @@
-import "../scripts/media-env.mjs";
 import { createServer } from "node:http";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { readFile, mkdtemp, rm } from "node:fs/promises";

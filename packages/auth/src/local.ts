@@ -5,7 +5,10 @@ import { privatePlayback, type PlaybackPolicy } from "./edge.js";
 // Trusted, worker-owned output tree. Do not serve the directory statically.
 export function localPlayback(
   output: string,
-  policy: Omit<PlaybackPolicy, "readKey" | "readMedia">,
+  policy: Omit<PlaybackPolicy, "readKey" | "readMedia"> & {
+    layout?: "worker" | "direct";
+    readKey?: PlaybackPolicy["readKey"];
+  },
 ) {
   async function read(asset: string, path: string) {
     const root = await realpath(output);
@@ -18,7 +21,9 @@ export function localPlayback(
   }
   return privatePlayback({
     ...policy,
-    async readKey(asset, keyId) {
+    async readKey(asset, keyId, viewer) {
+      if (policy.readKey) return policy.readKey(asset, keyId, viewer);
+      if (policy.layout === "direct") return undefined;
       try {
         const result = JSON.parse(
           (await read(asset, "result.json")).toString(),
@@ -41,7 +46,10 @@ export function localPlayback(
           ? "video/iso.segment"
           : "video/mp4";
       try {
-        const bytes = await read(viewer.asset, join("media", name));
+        const bytes = await read(
+          viewer.asset,
+          join(policy.layout === "direct" ? "" : "media", name),
+        );
         return new Response(new Uint8Array(bytes), {
           headers: { "Content-Type": type },
         });

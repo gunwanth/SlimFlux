@@ -1,6 +1,6 @@
 import type { BlobServiceClient } from "@azure/storage-blob";
 import type { OriginSigner } from "./index.js";
-import { privatePlayback, type PlaybackPolicy } from "./edge.js";
+import { signedPlayback, type PlaybackPolicy } from "./edge.js";
 export function azureOrigin(
   service: BlobServiceClient,
   containerName: string,
@@ -54,43 +54,5 @@ export function azurePlayback(
   policy: Omit<PlaybackPolicy, "readMedia">,
   transport: typeof fetch = fetch,
 ) {
-  const origin = azureOrigin(service, container);
-  return privatePlayback({
-    ...policy,
-    async readMedia(object, viewer) {
-      const remaining = Math.floor((viewer.expiresAt - Date.now()) / 1000);
-      if (remaining < 1) return new Response(null, { status: 403 });
-      try {
-        const url = await origin.sign(object, Math.min(60, remaining));
-        if (Date.now() >= viewer.expiresAt)
-          return new Response(null, { status: 403 });
-        const response = await transport(url, {
-          redirect: "error",
-          cache: "no-store",
-          signal: AbortSignal.timeout(30000),
-        });
-        if (response.status !== 200 || Date.now() >= viewer.expiresAt) {
-          await response.body?.cancel();
-          return new Response(null, {
-            status:
-              Date.now() >= viewer.expiresAt
-                ? 403
-                : response.status === 404
-                  ? 404
-                  : 502,
-          });
-        }
-        const type = object.endsWith(".m3u8")
-          ? "application/vnd.apple.mpegurl"
-          : object.endsWith(".m4s")
-            ? "video/iso.segment"
-            : "video/mp4";
-        return new Response(response.body, {
-          headers: { "Content-Type": type },
-        });
-      } catch {
-        return new Response(null, { status: 502 });
-      }
-    },
-  });
+  return signedPlayback(azureOrigin(service, container), policy, transport);
 }
