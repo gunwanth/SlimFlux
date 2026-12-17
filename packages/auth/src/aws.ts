@@ -1,14 +1,20 @@
-import { GetObjectCommand, type S3Client } from "@aws-sdk/client-s3";
-import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import type { S3Client } from "@aws-sdk/client-s3";
 import { getSignedCookies } from "@aws-sdk/cloudfront-signer";
 import type { OriginSigner, ViewerSigner } from "./index.js";
 import { isUuid } from "./index.js";
 export function s3Origin(client: S3Client, Bucket: string): OriginSigner {
   return {
-    sign: (Key, expiresIn) =>
-      getSignedUrl(client, new GetObjectCommand({ Bucket, Key }), {
+    async sign(Key, expiresIn) {
+      if (!Number.isSafeInteger(expiresIn) || expiresIn < 1 || expiresIn > 3600)
+        throw Error("Invalid S3 lifetime");
+      const [{ GetObjectCommand }, { getSignedUrl }] = await Promise.all([
+        import("@aws-sdk/client-s3"),
+        import("@aws-sdk/s3-request-presigner"),
+      ]);
+      return getSignedUrl(client, new GetObjectCommand({ Bucket, Key }), {
         expiresIn,
-      }),
+      });
+    },
   };
 }
 export function cloudFront(

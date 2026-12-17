@@ -58,7 +58,7 @@ try {
   await writeFile(
     join(dir, "check.mjs"),
     imports.map((name) => "import '" + name + "'").join("\n") +
-      "\nimport '@slimflux/video-auth/edge'\n",
+      "\nimport '@slimflux/video-auth/edge'\nimport '@slimflux/video-auth/azure'\nimport '@slimflux/video-server/queue'\nimport '@slimflux/video-server/s3'\n",
   );
   execFileSync(process.execPath, ["check.mjs"], { cwd: dir, stdio: "inherit" });
   execFileSync(

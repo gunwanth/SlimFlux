@@ -1,9 +1,4 @@
-import {
-  BlobSASPermissions,
-  generateBlobSASQueryParameters,
-  SASProtocol,
-  type BlobServiceClient,
-} from "@azure/storage-blob";
+import type { BlobServiceClient } from "@azure/storage-blob";
 import type { OriginSigner } from "./index.js";
 import { privatePlayback, type PlaybackPolicy } from "./edge.js";
 export function azureOrigin(
@@ -14,6 +9,11 @@ export function azureOrigin(
     async sign(blobName, ttl) {
       if (!Number.isInteger(ttl) || ttl < 1 || ttl > 3600)
         throw Error("Invalid SAS lifetime");
+      const {
+        BlobSASPermissions,
+        generateBlobSASQueryParameters,
+        SASProtocol,
+      } = await import("@azure/storage-blob");
       const startsOn = new Date(Date.now() - 300000),
         expiresOn = new Date(Date.now() + ttl * 1000);
       const key = await service.getUserDelegationKey(startsOn, expiresOn);

@@ -23,15 +23,27 @@ Optional /azure needs @azure/storage-blob. Optional /aws needs @aws-sdk/client-s
 ```js
 import { localPlayback } from '@slimflux/video-auth/local'
 import { sessions } from '@slimflux/video-auth'
+import { rateLimit } from '@slimflux/video-auth/edge'
 
 // Inject these functions from your application. The signing key must be private
 // and stable across processes. Supply at least 32 random bytes.
-export function handler(outputDirectory, signingKey, identify, canView) {
+export function handler(outputDirectory, signingKey, identify, canView, clientKey) {
   return localPlayback(outputDirectory, {
+    guard: rateLimit({ clientKey, maxFailures: 10, maxRequests: 300 }),
     auth: sessions(signingKey), identify, canView, ttlSeconds: 300
   })
 }
 ```
+
+## Limit unauthorized requests
+
+Construct the handler once per process. Supply a synchronous `clientKey(request)` from trusted connection metadata, such as a socket peer address bound to the Request by your server. Never trust an arbitrary forwarding header, cookie, asset ID or bearer token as the key. Missing keys return 403. Without a configured guard the library has no client quota.
+
+Pass the same guard to privatePlayback, localPlayback or azurePlayback. For standalone media use `authorizeMedia(request, auth, serve, guard)`. For your own upload route create a separate guard and use `uploadGuard(request, () => authenticateAndUpload(request))` before reading the body. Always check identity, upload scope and permission inside that callback.
+
+Each client gets a fixed 60 second window by default. Ten 401/403 responses or 300 attempts trigger 429 with Retry-After. Pending requests reserve failure slots, so tune maxFailures above expected parallel HLS requests. Success releases a slot without clearing prior failures. At 10,000 tracked clients new clients receive 503 until space expires. Configure windowMs, maxClients, maxFailures and maxRequests for your workload.
+
+The limiter lives in memory per instance. Multiple workers, restarts and shared addresses affect quotas. Use an upstream shared limiter or a custom RequestGuard for distributed enforcement. Protect session issuance, media and uploads at the gateway as well. Return 401 or 403 for denials instead of throwing. Direct signing helpers do not enforce HTTP quotas. S3 signing accepts 1–3600 seconds.
 
 Mount the returned Request-to-Response function on the same HTTPS origin as the player. POST /session/{asset} calls identify(request) for your authenticated subject or null. canView(subject,asset,sessionId?) must check entitlement, including revocation when a session ID is supplied. The handler rechecks access on each GET under /{asset}/ and /keys/{asset}/{keyId}. It expects a private worker output directory containing one folder per asset with media/, result.json and the key file. Never serve that directory directly.
 

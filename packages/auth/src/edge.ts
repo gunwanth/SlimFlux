@@ -1,4 +1,6 @@
 import { isUuid, type Claims, type sessions } from "./index.js";
+import type { RequestGuard } from "./limit.js";
+export { rateLimit, type RateOptions, type RequestGuard } from "./limit.js";
 // Worker-compatible. Only generated media paths may enter the shared cache.
 export function mediaPath(path: string) {
   const id =
@@ -13,18 +15,24 @@ const denied = () =>
     headers: { "Cache-Control": "private, no-store" },
   });
 function cookie(request: Request) {
-  return (
-    request.headers.get("cookie")?.match(/(?:^|;\s*)vod=([^;]+)/)?.[1] ?? ""
-  );
+  const raw = request.headers.get("cookie") ?? "";
+  if (raw.length > 16384) return "";
+  const tokens = raw
+    .split(";")
+    .map((value) => value.trim())
+    .filter((value) => value.startsWith("vod="));
+  return tokens.length === 1 ? tokens[0].slice(4) : "";
 }
 export async function authorizeMedia(
   request: Request,
   auth: ReturnType<typeof sessions>,
   serve: (url: URL, viewer: Claims) => Promise<Response>,
-) {
+  guard?: RequestGuard,
+): Promise<Response> {
+  if (guard) return guard(request, () => authorizeMedia(request, auth, serve));
   const url = new URL(request.url);
   const asset = mediaPath(url.pathname);
-  if (request.method !== "GET" || !asset) return denied();
+  if (request.method !== "GET" || !asset || !secure(url)) return denied();
   const viewer = await auth.verify(cookie(request), asset, "viewer");
   if (!viewer) return denied();
   url.search = "";
@@ -35,6 +43,7 @@ export async function authorizeMedia(
 }
 
 export interface PlaybackPolicy {
+  guard?: RequestGuard;
   auth: ReturnType<typeof sessions>;
   identify: (request: Request) => Promise<string | null>;
   canView: (
@@ -52,13 +61,18 @@ export interface PlaybackPolicy {
 }
 
 // Mount behind a trusted HTTPS origin. The application owns identity and ACLs.
+function secure(url: URL) {
+  return (
+    url.protocol === "https:" ||
+    (url.protocol === "http:" &&
+      ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname))
+  );
+}
 export function privatePlayback(policy: PlaybackPolicy) {
-  return async (request: Request): Promise<Response> => {
+  const handle = async (request: Request): Promise<Response> => {
     const url = new URL(request.url);
-    const loopback =
-      url.protocol === "http:" &&
-      ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
-    if (!loopback && url.protocol !== "https:") return denied();
+    if (!secure(url)) return denied();
+    const loopback = url.protocol === "http:";
     const session = /^\/session\/([^/]+)$/.exec(url.pathname);
     if (session) {
       const asset = session[1];
@@ -66,7 +80,13 @@ export function privatePlayback(policy: PlaybackPolicy) {
       const origin = request.headers.get("origin");
       if (origin && origin !== url.origin) return denied();
       const subject = await policy.identify(request);
-      if (!subject || !(await policy.canView(subject, asset))) return denied();
+      if (
+        typeof subject !== "string" ||
+        subject.length > 256 ||
+        !subject.trim() ||
+        (await policy.canView(subject, asset)) !== true
+      )
+        return denied();
       const ttl = policy.ttlSeconds ?? 900;
       const { token, claims } = await policy.auth.issue(
         asset,
@@ -90,8 +110,9 @@ export function privatePlayback(policy: PlaybackPolicy) {
       );
     }
     if (request.method !== "GET") return denied();
-    const allowed = (viewer: Claims) =>
-      policy.canView(viewer.subject, viewer.asset, viewer.session);
+    const allowed = async (viewer: Claims) =>
+      (await policy.canView(viewer.subject, viewer.asset, viewer.session)) ===
+      true;
     const key = /^\/keys\/([^/]+)\/([^/]+)$/.exec(url.pathname);
     if (key) {
       return policy.auth.keyResponse(
@@ -108,4 +129,8 @@ export function privatePlayback(policy: PlaybackPolicy) {
         : denied(),
     );
   };
+  const guard = policy.guard;
+  return guard
+    ? (request: Request) => guard(request, () => handle(request))
+    : handle;
 }

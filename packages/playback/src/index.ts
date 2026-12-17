@@ -10,6 +10,8 @@ export interface BufferSignal {
   droppedFrames?: number;
 }
 export interface PlayerOptions {
+  /** Exact additional HTTPS origins trusted for credentialed playlists and segments. */
+  allowedOrigins?: readonly string[];
   refresh: () => Promise<Session>;
   onError?: (error: unknown) => void;
   onQuality?: (level: number) => void;
@@ -18,6 +20,42 @@ export interface PlayerOptions {
 }
 export async function mount(video: HTMLVideoElement, options: PlayerOptions) {
   const first = await options.refresh();
+  const base =
+    video.ownerDocument?.baseURI ??
+    globalThis.location?.href ??
+    "https://localhost/";
+  const origin = globalThis.location?.origin ?? new URL(base).origin;
+  const allowed = new Set(options.allowedOrigins);
+  function validateUrl(value: string) {
+    if (typeof value !== "string" || !value.trim())
+      throw Error("Invalid media URL");
+    const url = new URL(value, base);
+    if (
+      url.username ||
+      url.password ||
+      (url.protocol !== "https:" &&
+        !(
+          url.protocol === "http:" &&
+          ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname)
+        )) ||
+      (url.origin !== origin &&
+        !(url.protocol === "https:" && allowed.has(url.origin)))
+    )
+      throw Error("Untrusted media URL");
+    return url.href;
+  }
+  const manifest = validateUrl(first.manifest);
+  function lifetime(session: Session) {
+    const remaining = session.expiresAt - Date.now();
+    if (
+      !Number.isSafeInteger(session.expiresAt) ||
+      remaining < 500 ||
+      validateUrl(session.manifest) !== manifest
+    )
+      throw Error("Expired or changed session");
+    return remaining;
+  }
+  lifetime(first);
   let timer: ReturnType<typeof setTimeout>,
     closed = false;
   let hls: import("hls.js").default | undefined;
@@ -61,6 +99,7 @@ export async function mount(video: HTMLVideoElement, options: PlayerOptions) {
   video.addEventListener("pause", reset);
   video.addEventListener("seeking", reset);
   function destroy() {
+    if (closed) return;
     closed = true;
     clearTimeout(timer);
     video.removeEventListener("error", fail);
@@ -73,13 +112,7 @@ export async function mount(video: HTMLVideoElement, options: PlayerOptions) {
     video.load();
   }
   function schedule(session: Session) {
-    const remaining = session.expiresAt - Date.now();
-    if (
-      !Number.isFinite(remaining) ||
-      remaining <= 0 ||
-      session.manifest !== first.manifest
-    )
-      throw Error("Expired or changed session");
+    const remaining = lifetime(session);
     timer = setTimeout(
       async () => {
         try {
@@ -102,7 +135,7 @@ export async function mount(video: HTMLVideoElement, options: PlayerOptions) {
       (options.native ?? !globalThis.MediaSource) &&
       video.canPlayType("application/vnd.apple.mpegurl")
     )
-      video.src = first.manifest;
+      video.src = manifest;
     else {
       const { default: Hls } = await import("hls.js");
       if (!Hls.isSupported()) {
@@ -111,21 +144,28 @@ export async function mount(video: HTMLVideoElement, options: PlayerOptions) {
           !video.canPlayType("application/vnd.apple.mpegurl")
         )
           throw Error("HLS unavailable");
-        video.src = first.manifest;
+        video.src = manifest;
       } else {
         hls = new Hls({
-          xhrSetup(xhr) {
+          xhrSetup(xhr, url) {
+            validateUrl(url);
             xhr.withCredentials = true;
           },
         });
         hls.on(Hls.Events.ERROR, (_, data) => {
+          if (closed) return;
+          if ([401, 403, 429].includes(data.response?.code ?? 0)) {
+            destroy();
+            options.onError?.(Error("Playback denied or rate limited"));
+            return;
+          }
           if (data.fatal) options.onError?.(data);
         });
         hls.on(Hls.Events.LEVEL_SWITCHED, (_, data) =>
           options.onQuality?.(data.level),
         );
         hls.attachMedia(video);
-        hls.loadSource(first.manifest);
+        hls.loadSource(manifest);
       }
     }
     schedule(first);

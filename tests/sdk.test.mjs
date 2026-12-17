@@ -13,10 +13,64 @@ import { s3 } from "@slimflux/video-server/s3";
 import { ladder, local } from "@slimflux/video-server";
 import { demo } from "../examples/local.mjs";
 import { mount } from "@slimflux/video-playback";
-import { createVideoWorker } from "@slimflux/video-server/queue";
+import {
+  createVideoQueue,
+  createVideoWorker,
+} from "@slimflux/video-server/queue";
+import { createRequire } from "node:module";
 import { stat } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { probe } from "@slimflux/video-server";
+import { s3Origin } from "@slimflux/video-auth/aws";
+test("reject unsafe player sessions before attaching and reject excessive input before probing", async () => {
+  const input = fileURLToPath(import.meta.url);
+  await assert.rejects(
+    probe(input, { limits: { maxBytes: 1 }, ffprobe: "unused" }),
+    /byte limit/,
+  );
+  await assert.rejects(
+    probe(input, { limits: { maxPixels: 0 } }),
+    /Invalid media limits/,
+  );
+  await assert.rejects(s3Origin({}, "bucket").sign("object", 3601), /lifetime/);
+  for (const manifest of [
+    "https://untrusted.invalid/a.m3u8",
+    "data:,example",
+    "//untrusted.invalid/a.m3u8",
+    "https://name@localhost/a.m3u8",
+  ]) {
+    await assert.rejects(
+      mount(
+        {},
+        { refresh: async () => ({ manifest, expiresAt: Date.now() + 50000 }) },
+      ),
+      /Untrusted media URL/,
+    );
+  }
+  await assert.rejects(
+    mount(
+      {},
+      {
+        refresh: async () => ({
+          manifest: "/a.m3u8",
+          expiresAt: Date.now() - 1,
+        }),
+      },
+    ),
+    /Expired/,
+  );
+});
 test("queue concurrency is validated before connecting", () => {
+  for (const create of [
+    createVideoQueue,
+    createRequire(import.meta.url)("@slimflux/video-server/queue")
+      .createVideoQueue,
+  ]) {
+    assert.throws(
+      () => create({ connection: {}, name: "invalid:name" }),
+      /Queue name/,
+    );
+  }
   assert.throws(
     () => createVideoWorker({ connection: {}, concurrency: 0 }, async () => {}),
     /concurrency/,

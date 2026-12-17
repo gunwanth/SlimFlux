@@ -5,11 +5,97 @@ import { mkdtemp, writeFile, mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { assetId, isUuid, sessions } from "@slimflux/video-auth";
-import { mediaPath } from "@slimflux/video-auth/edge";
+import {
+  mediaPath,
+  privatePlayback,
+  rateLimit,
+  authorizeMedia,
+} from "@slimflux/video-auth/edge";
 import { localPlayback } from "@slimflux/video-auth/local";
 import { azurePlayback } from "@slimflux/video-auth/azure";
 import { BlobServiceClient } from "@azure/storage-blob";
 
+test("1000 parallel unauthorized sessions reserve only ten lookups, including rotated assets", async () => {
+  let now = 1000,
+    calls = 0,
+    key = "client-a";
+  const guard = rateLimit({ clientKey: () => key, now: () => now });
+  const { asset, policy } = fixture();
+  const handle = privatePlayback({
+    ...policy,
+    guard,
+    identify: async () => {
+      calls++;
+      return null;
+    },
+  });
+  const responses = await Promise.all(
+    Array.from({ length: 1000 }, () => handle(login(assetId()))),
+  );
+  assert.equal(calls, 10);
+  assert.equal(responses.filter((r) => r.status === 403).length, 10);
+  assert.equal(responses.filter((r) => r.status === 429).length, 990);
+  const blocked = await handle(req("/keys/" + asset + "/" + assetId()));
+  assert.equal(blocked.status, 429);
+  assert.equal(blocked.headers.get("retry-after"), "60");
+  assert.match(blocked.headers.get("cache-control"), /no-store/);
+  assert.equal(blocked.headers.has("set-cookie"), false);
+  key = "client-b";
+  assert.equal((await handle(login(asset))).status, 403);
+  key = "client-a";
+  now += 60000;
+  assert.equal((await handle(login(asset))).status, 403);
+  assert.equal(calls, 12);
+});
+test("bounded client tracking, missing identity, successful request quotas and expiry", async () => {
+  let now = 0,
+    key = null;
+  const guard = rateLimit({
+    clientKey: () => key,
+    now: () => now,
+    maxRequests: 2,
+    maxFailures: 1,
+    maxClients: 1,
+    windowMs: 1500,
+  });
+  const ok = () => guard(req("/"), async () => new Response(null));
+  assert.equal((await ok()).status, 403);
+  key = "a";
+  await assert.rejects(
+    guard(req("/"), async () => {
+      throw Error("unavailable");
+    }),
+  );
+  assert.equal((await ok()).status, 200);
+  assert.equal((await ok()).status, 429);
+  key = "b";
+  assert.equal((await ok()).status, 503);
+  now = 1500;
+  assert.equal((await ok()).status, 200);
+  for (const maxFailures of [0, -1, NaN, Infinity, 1.5])
+    assert.throws(() => rateLimit({ clientKey: () => key, maxFailures }));
+});
+test("media, cookie ambiguity and revoked access fail before origin reads", async () => {
+  const { asset, policy, revoke } = fixture();
+  const guard = rateLimit({ clientKey: () => "trusted", maxFailures: 2 });
+  const cookie =
+    "vod=" + (await policy.auth.issue(asset, "alice", "viewer")).token;
+  const path = "/" + asset + "/master.m3u8";
+  const handle = privatePlayback({
+    ...policy,
+    guard,
+    readKey: assert.fail,
+    readMedia: assert.fail,
+  });
+  assert.equal((await handle(req(path, cookie + "; " + cookie))).status, 403);
+  revoke();
+  assert.equal((await handle(req(path, cookie))).status, 403);
+  assert.equal(
+    (await authorizeMedia(req(path, cookie), policy.auth, assert.fail, guard))
+      .status,
+    429,
+  );
+});
 const req = (path, cookie = "") =>
   new Request("https://watch.example" + path, { headers: { cookie } });
 const login = (asset, identity = "valid") =>
