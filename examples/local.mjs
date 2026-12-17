@@ -13,7 +13,7 @@ import {
   contentType,
 } from "@slimflux/video-server";
 import { sessions } from "@slimflux/video-auth";
-import { privatePlayback } from "@slimflux/video-auth/edge";
+import { privatePlayback, rateLimit } from "@slimflux/video-auth/edge";
 export async function demo(input, ttl = 900) {
   const tools = await doctor();
   console.log(tools);
@@ -64,6 +64,8 @@ export async function demo(input, ttl = 900) {
     const access = randomBytes(32).toString("base64url");
     const authorization = "Bearer " + access;
     const playback = privatePlayback({
+      // Only the loopback listener can reach this demo.
+      guard: rateLimit({ clientKey: () => "loopback", maxFailures: 32 }),
       auth,
       ttlSeconds: ttl,
       async identify(request) {

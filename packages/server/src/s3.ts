@@ -1,17 +1,18 @@
-import {
-  S3Client,
-  PutObjectCommand,
-  CreateMultipartUploadCommand,
-  UploadPartCommand,
-  CompleteMultipartUploadCommand,
-  AbortMultipartUploadCommand,
-} from "@aws-sdk/client-s3";
+import type { S3Client } from "@aws-sdk/client-s3";
 import { stat } from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import type { Storage } from "./index.js";
 export function s3(client: S3Client, Bucket: string): Storage {
   return {
     async put(Key, file, ContentType, abortSignal) {
+      abortSignal?.throwIfAborted();
+      const {
+        PutObjectCommand,
+        CreateMultipartUploadCommand,
+        UploadPartCommand,
+        CompleteMultipartUploadCommand,
+        AbortMultipartUploadCommand,
+      } = await import("@aws-sdk/client-s3");
       const { size } = await stat(file);
       const base = { Bucket, Key };
       const options = { abortSignal };
@@ -73,15 +74,21 @@ export function r2(
   account: string,
   bucket: string,
   credentials: { accessKeyId: string; secretAccessKey: string },
-) {
+): Storage {
   if (!/^[a-f0-9]{32}$/.test(account)) throw Error("Invalid R2 account");
-  return s3(
-    new S3Client({
-      endpoint: "https://" + account + ".r2.cloudflarestorage.com",
-      region: "auto",
-      credentials,
-      requestChecksumCalculation: "WHEN_REQUIRED",
-    }),
-    bucket,
-  );
+  const config = {
+    endpoint: "https://" + account + ".r2.cloudflarestorage.com",
+    region: "auto",
+    credentials: { ...credentials },
+    requestChecksumCalculation: "WHEN_REQUIRED" as const,
+  };
+  let storage: Promise<Storage> | undefined;
+  return {
+    async put(...args) {
+      storage ??= import("@aws-sdk/client-s3").then(({ S3Client }) =>
+        s3(new S3Client(config), bucket),
+      );
+      return (await storage).put(...args);
+    },
+  };
 }

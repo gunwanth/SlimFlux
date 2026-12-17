@@ -32,6 +32,11 @@ try {
     const pkg = JSON.parse(readFileSync(base + "package.json", "utf8"));
     manifest(id, pkg);
     const report = reports.find((r) => r.name === pkg.name);
+    const budget = { auth: 18, playback: 8, server: 20 }[id] * 1024;
+    assert(
+      report.size <= budget,
+      id + ": compressed package exceeds " + budget + " bytes",
+    );
     assert.equal(
       report.filename,
       "slimflux-video-" + id + "-" + pkg.version + ".tgz",

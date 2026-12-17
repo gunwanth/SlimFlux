@@ -1,5 +1,7 @@
 # @slimflux/video-playback
 
+Use same-origin HTTPS manifests or loopback HTTP for development. For a trusted CDN pass exact origins in `allowedOrigins: ["https://media.example.com"]`. The player checks the manifest before mounting and validates HLS.js XHR destinations. Native HLS and redirects require server-side controls such as CSP and a trusted origin. Sessions must have at least 500 ms remaining. HLS.js 401, 403 and 429 errors stop playback. Honor Retry-After in the host application before starting a new session.
+
 Attach adaptive HLS to an HTML video element and renew private playback sessions in the background. [Workspace setup](https://github.com/gunwanth/SlimFlux#quick-start) · [Browser demo](https://github.com/gunwanth/SlimFlux/blob/main/examples/index.html)
 
 ## Browser integration

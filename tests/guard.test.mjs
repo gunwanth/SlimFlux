@@ -23,6 +23,18 @@ test("rejects credentials and unsafe execution without running input", () => {
 test("denies lifecycle hooks and undeclared package payloads", () => {
   const pkg = JSON.parse(readFileSync("packages/playback/package.json"));
   manifest("playback", pkg);
+  assert.throws(() =>
+    manifest("playback", { ...pkg, dependencies: { unexpected: "1.0.0" } }),
+  );
+  assert.throws(() =>
+    manifest("playback", { ...pkg, main: "./dist/other.cjs" }),
+  );
+  assert.throws(() =>
+    manifest("playback", { ...pkg, peerDependenciesMeta: {} }),
+  );
+  const changed = structuredClone(pkg);
+  changed.exports["."].require.default = "./dist/index.js";
+  assert.throws(() => manifest("playback", changed));
   pkg.scripts.postinstall = "echo example";
   assert.throws(() => manifest("playback", pkg));
   const files = [

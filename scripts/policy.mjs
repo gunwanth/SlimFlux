@@ -33,6 +33,38 @@ export function inspectText(path, text) {
 
 export function manifest(id, pkg) {
   assert.equal(pkg.name, "@slimflux/video-" + id);
+  assert.equal(pkg.type, "module");
+  assert.equal(pkg.main, "./dist/index.cjs");
+  assert.equal(pkg.module, "./dist/index.js");
+  assert.equal(pkg.types, "./dist/index.d.ts");
+  const peers = {
+    auth: [
+      "@aws-sdk/client-s3",
+      "@aws-sdk/cloudfront-signer",
+      "@aws-sdk/s3-request-presigner",
+      "@azure/storage-blob",
+    ],
+    server: ["@aws-sdk/client-s3", "@azure/storage-blob", "bullmq"],
+    playback: ["hls.js"],
+  }[id];
+  assert.deepEqual(Object.keys(pkg.peerDependencies).sort(), peers);
+  assert.deepEqual(
+    pkg.peerDependenciesMeta,
+    Object.fromEntries(peers.map((name) => [name, { optional: true }])),
+  );
+  assert.deepEqual(
+    Object.keys(pkg.dependencies ?? {}).sort(),
+    id === "server" ? ["@seankit/ffmpeg", "@seankit/ffprobe"] : [],
+  );
+  for (const range of Object.values(pkg.dependencies ?? {}))
+    assert(/^\d+\.\d+\.\d+$/.test(range), "Pin runtime dependencies exactly");
+  for (const name of entries[id]) {
+    const file = "./dist/" + name;
+    assert.deepEqual(pkg.exports[name === "index" ? "." : "./" + name], {
+      import: { types: file + ".d.ts", default: file + ".js" },
+      require: { types: file + ".d.cts", default: file + ".cjs" },
+    });
+  }
   assert.deepEqual(pkg.scripts, {
     build: "tsup --config ../../tsup.config.ts",
   });
@@ -46,6 +78,9 @@ export function manifest(id, pkg) {
     "optionalDependencies",
     "devDependencies",
     "config",
+    "browser",
+    "imports",
+    "typesVersions",
   ])
     assert(!(field in pkg), id + ": unexpected " + field);
   assert.deepEqual(
