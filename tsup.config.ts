@@ -16,6 +16,7 @@ export default defineConfig({
   format: ["esm", "cjs"],
   outExtension: ({ format }) => ({ js: format === "esm" ? ".js" : ".cjs" }),
   clean: true,
+  shims: pkg.name.endsWith("server"),
   splitting: false,
   dts: true,
 });

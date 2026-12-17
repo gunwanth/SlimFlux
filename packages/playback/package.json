@@ -23,7 +23,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "tsup --config ../../tsup.config.ts"
+    "build": "node init && tsup --config ../../tsup.config.ts"
   },
   "peerDependencies": {
     "hls.js": "^1.7.5"

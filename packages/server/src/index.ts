@@ -45,6 +45,7 @@ export function contentType(name: string) {
       : "video/mp4";
 }
 export interface Tools {
+  limits?: { maxBytes?: number; maxSeconds?: number; maxPixels?: number };
   ffmpeg?: string;
   ffprobe?: string;
   signal?: AbortSignal;
@@ -80,7 +81,20 @@ export async function doctor(o: Tools = {}) {
   };
 }
 export async function probe(input: string, o: Tools = {}) {
-  if (!(await stat(input)).isFile()) throw Error("Expected a file");
+  const {
+    maxBytes = 32 * 1024 ** 3,
+    maxSeconds = 21600,
+    maxPixels = 8192 * 4320,
+  } = o.limits ?? {};
+  if (
+    ![maxBytes, maxSeconds, maxPixels].every(
+      (n) => Number.isSafeInteger(n) && n > 0,
+    )
+  )
+    throw Error("Invalid media limits");
+  const file = await stat(input);
+  if (!file.isFile()) throw Error("Expected a file");
+  if (file.size > maxBytes) throw Error("Input exceeds byte limit");
   const { stdout } = await run(
     mediaTools(o).ffprobe,
     [
@@ -143,6 +157,8 @@ export async function probe(input: string, o: Tools = {}) {
     !(v.width >= 2 && v.height >= 2)
   )
     throw Error("Invalid video or duration");
+  if (duration > maxSeconds || v.width * v.height > maxPixels)
+    throw Error("Input exceeds duration or pixel limit");
   const rotate = v.side_data_list?.some(
     (s) => Math.abs(s.rotation ?? 0) === 90,
   );

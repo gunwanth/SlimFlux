@@ -1,9 +1,7 @@
-import {
-  Queue,
-  Worker,
-  type ConnectionOptions,
-  UnrecoverableError,
-} from "bullmq";
+import type { ConnectionOptions } from "bullmq";
+import { createRequire } from "node:module";
+const load = createRequire(__filename);
+const bull = (): typeof import("bullmq") => load("bullmq");
 
 export interface QueueConfig {
   connection: ConnectionOptions;
@@ -28,12 +26,13 @@ function validate(id: string) {
       id,
     )
   )
-    throw new UnrecoverableError("Expected a lowercase asset UUID");
+    throw new (bull().UnrecoverableError)("Expected a lowercase asset UUID");
 }
 export function createVideoQueue({
   connection,
   name = defaultName,
 }: QueueConfig) {
+  const { Queue } = bull();
   const queue = new Queue<VideoTask, VideoResult, "transcode">(name, {
     connection,
     defaultJobOptions: {
@@ -93,6 +92,7 @@ export function createVideoWorker(
 ) {
   if (!Number.isSafeInteger(concurrency) || concurrency < 1)
     throw Error("Invalid worker concurrency");
+  const { Worker, UnrecoverableError } = bull();
   return new Worker<VideoTask, VideoResult, "transcode">(
     name,
     async (job, _token, signal) => {
