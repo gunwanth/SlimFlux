@@ -2,7 +2,7 @@
 
 **Private adaptive video for TypeScript and JavaScript applications**
 
-[![SDK version](https://img.shields.io/badge/SDK-0.1.0--alpha.0-087f6a)](packages/server/package.json)
+[![SDK version](https://img.shields.io/badge/SDK-0.1.0--alpha.1-087f6a)](packages/server/package.json)
 [![Node.js](https://img.shields.io/badge/Node.js-22%2B-417E38)](#compatibility)
 [![Modules](https://img.shields.io/badge/modules-ESM%20%2B%20CommonJS-3178C6)](#imports)
 [![License](https://img.shields.io/badge/license-MIT-364152)](LICENSE)
@@ -15,7 +15,15 @@ Encode a private video once, authorize each viewer through your application, and
 
 ## Installation
 
-All three packages use `0.1.0-alpha.0`. This alpha is distributed as local npm archives. Use the [local release registry](docs/RELEASE.md#local-release-registry) to test the alpha tag and verify package integrity. The repository root is a private workspace.
+This checkout targets `0.1.0-alpha.1`. Install the current alpha from npm in the application that uses each package. Choose the matching row below for examples and optional dependencies.
+
+```sh
+# Backend
+npm install --include=optional @slimflux/video-server@alpha @slimflux/video-auth@alpha
+
+# Browser
+npm install @slimflux/video-playback@alpha hls.js@^1.7.5
+```
 
 | Package | Install it in | Responsibility |
 | --- | --- | --- |
@@ -23,7 +31,7 @@ All three packages use `0.1.0-alpha.0`. This alpha is distributed as local npm a
 | [`@slimflux/video-auth`](packages/auth/README.md) | Trusted backend or compatible edge runtime | Issue sessions, check permissions, proxy private media and serve keys |
 | [`@slimflux/video-playback`](packages/playback/README.md) | Browser application | Attach HLS, refresh sessions, select quality and report buffering |
 
-### Build the archives
+### Build local archives for testing
 
 From the SlimFlux repository root, use Node.js 22+ and npm. Keep optional dependencies enabled for the native binaries.
 
@@ -35,28 +43,28 @@ npm run check-pack
 
 The build writes three `.tgz` files to the repository root. The package check validates their SHA-512 receipts and exercises ESM, CommonJS and TypeScript imports.
 
-### Install in an application
+### Install local archives in an application
 
 The commands below assume `SlimFlux/` and your application are sibling directories. Run **one** command in your application. This example installs the encoding and authorization packages together. You can install each archive independently.
 
 ```sh
 # npm
-npm install ../SlimFlux/slimflux-video-server-0.1.0-alpha.0.tgz ../SlimFlux/slimflux-video-auth-0.1.0-alpha.0.tgz
+npm install ../SlimFlux/slimflux-video-server-0.1.0-alpha.1.tgz ../SlimFlux/slimflux-video-auth-0.1.0-alpha.1.tgz
 
 # pnpm
-pnpm add file:../SlimFlux/slimflux-video-server-0.1.0-alpha.0.tgz file:../SlimFlux/slimflux-video-auth-0.1.0-alpha.0.tgz
+pnpm add file:../SlimFlux/slimflux-video-server-0.1.0-alpha.1.tgz file:../SlimFlux/slimflux-video-auth-0.1.0-alpha.1.tgz
 
 # Yarn
-yarn add file:../SlimFlux/slimflux-video-server-0.1.0-alpha.0.tgz file:../SlimFlux/slimflux-video-auth-0.1.0-alpha.0.tgz
+yarn add file:../SlimFlux/slimflux-video-server-0.1.0-alpha.1.tgz file:../SlimFlux/slimflux-video-auth-0.1.0-alpha.1.tgz
 
 # Bun
-bun add file:../SlimFlux/slimflux-video-server-0.1.0-alpha.0.tgz file:../SlimFlux/slimflux-video-auth-0.1.0-alpha.0.tgz
+bun add file:../SlimFlux/slimflux-video-server-0.1.0-alpha.1.tgz file:../SlimFlux/slimflux-video-auth-0.1.0-alpha.1.tgz
 ```
 
 For browser playback, install the player and its optional Media Source peer. Native HLS is available on supported browsers. A frontend consuming an existing playback API needs no FFmpeg binaries.
 
 ```sh
-npm install ../SlimFlux/slimflux-video-playback-0.1.0-alpha.0.tgz hls.js@^1.7.5
+npm install ../SlimFlux/slimflux-video-playback-0.1.0-alpha.1.tgz hls.js@^1.7.5
 ```
 
 ## Imports
