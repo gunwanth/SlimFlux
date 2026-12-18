@@ -13,7 +13,7 @@ Both processVideo and processUpload accept an existing private stagingRoot for t
 | @slimflux/video-server/azure | azure(containerClient) | Uses one conditional upload with a transport checksum through 2 MiB. For larger objects, lists uncommitted blocks, stages missing blocks (2 MiB minimum target, larger when needed for the block count), commits then checks length. |
 | @slimflux/video-server/s3 | s3(client,bucket), r2(account,bucket,credentials) | @aws-sdk/client-s3. PutObject up to 8 MiB, otherwise multipart create, upload, complete or abort on failure. R2 uses the S3-compatible endpoint. |
 | @slimflux/video-auth | assetId, isUuid, sessions | Web Crypto. issue, verify and keyResponse use supplied secret, clock and application key lookup. |
-| @slimflux/video-auth/local | localPlayback | Private Node gateway for the Docker worker output tree. Checks the asset and key pair in result.json. |
+| @slimflux/video-auth/local | localPlayback | Private Node gateway for the worker output tree. Checks the asset and key pair in result.json. |
 | @slimflux/video-auth/azure | azureOrigin, azurePlayback | Signs a read-only SAS for an individual blob. The playback handler validates viewer access before signing and proxies the response. |
 | @slimflux/video-auth/aws | s3Origin, cloudFront | Presigns GetObject or creates asset-scoped viewer cookies. S3 uses the S3 client and request presigner. CloudFront loads its own signer on first use. |
 | @slimflux/video-auth/redis | redisRateLimit | Optional distributed request guard. The application supplies the Redis connection. |

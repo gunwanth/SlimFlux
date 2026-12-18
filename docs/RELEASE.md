@@ -144,4 +144,4 @@ npm audit
 npm audit signatures
 ```
 
-The local run passed 44 tests and eleven installed entry points across ESM, CommonJS and TypeScript. Check the same revision on all supported runners, validate private origins with live test identities, test full-size staging and confirm cross-host queue recovery before a stable release. Keep release credentials outside the repository.
+The local run passed 48 tests and eleven installed entry points across ESM, CommonJS and TypeScript. Check the same revision on all supported runners, validate private origins with live test identities, test full-size staging and confirm cross-host queue recovery before a stable release. Keep release credentials outside the repository.

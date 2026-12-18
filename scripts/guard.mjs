@@ -16,7 +16,7 @@ for (const row of listing.split("\0").filter(Boolean)) {
   assert(match, "Unexpected executable, link, conflict or filename");
   const [, , sha, path] = match;
   assert(
-    /^(?:[\w./-]+\.(?:md|ts|mjs|html|json|ya?ml)|LICENSE|packages\/\w+\/LICENSE|Dockerfile|\.gitignore|\.gitattributes|\.dockerignore|\.npmrc|\.github\/CODEOWNERS)$/.test(
+    /^(?:[\w./-]+\.(?:md|ts|mjs|html|json|ya?ml)|LICENSE|packages\/\w+\/LICENSE|\.gitignore|\.gitattributes|\.npmrc|\.github\/CODEOWNERS)$/.test(
       path,
     ),
     path + ": unapproved file type",
