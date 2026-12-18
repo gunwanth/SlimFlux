@@ -73,7 +73,7 @@ export async function pending(plan, request = fetch) {
   const missing = [];
   for (const step of plan.steps) {
     const response = await request(
-      registry + "/" + step.name.replace("/", "%2f") + "/" + plan.version,
+      registry + "/" + step.name.replaceAll("/", "%2f") + "/" + plan.version,
       { redirect: "error", signal: AbortSignal.timeout(15000) },
     );
     if (response.status === 404) {

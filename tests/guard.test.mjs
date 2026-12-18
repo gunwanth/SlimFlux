@@ -241,7 +241,7 @@ test("release retries skip only identical versions and fail closed on registry e
         (s) =>
           url ===
           "https://registry.npmjs.org/" +
-            s.name.replace("/", "%2f") +
+            s.name.replaceAll("/", "%2f") +
             "/" +
             version,
       );
