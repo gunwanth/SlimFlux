@@ -17,7 +17,7 @@ export function inspectText(path, text) {
     ),
     path + ": possible credential",
   );
-  if (!/\.(?:[cm]?[jt]s|html|yml|yaml)$|Dockerfile$/.test(path)) return;
+  if (!/\.(?:[cm]?[jt]s|html|yml|yaml)$/.test(path)) return;
   if (/^packages\/playback\/(?:src|dist)\//.test(path))
     assert(
       !/["']node:|\brequire\s*\(\s*["'](?:node:)?(?:fs|path|os|crypto|net|http|https|stream|module|url|child_process|worker_threads)["']/.test(

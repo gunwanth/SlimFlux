@@ -199,7 +199,7 @@ Use the same private destination for writes and authorized reads. Every manifest
 | Destination | Server write | Authorized read |
 | --- | --- | --- |
 | Local directory | `local(root)` | `localPlayback(root, { ...policy, layout: 'direct' })` |
-| Docker worker | Worker stages the asset and commits by rename | `localPlayback(output, policy)` reads the worker layout |
+| Queue worker | Worker stages the asset and commits by rename | `localPlayback(output, policy)` reads the worker layout |
 | Azure Blob | `azure(containerClient)` | `azurePlayback(service, container, policy)` signs each private blob |
 | S3 or Cloudflare R2 | `s3(client, bucket)` or `r2(account, bucket, credentials)` | `signedPlayback(s3Origin(client, bucket), policy)` |
 | Custom provider | Implement `Storage.put` | Implement `OriginSigner.sign` or supply `readMedia` to `privatePlayback` |
@@ -233,7 +233,7 @@ flowchart LR
 
 FFmpeg generates aligned four-second fragmented MP4 segments at up to 240p, 360p, 480p, 720p and 1080p without upscaling. The encoder measures actual rendition bandwidth and publishes the master last. `compression.outputBytes` includes all published HLS objects. Multiple renditions can exceed the original source size.
 
-The [Docker worker](deploy/README.md) uses Redis for queue state and progress. Source bytes and AES keys remain outside the job payload.
+The [background worker](deploy/README.md) uses Redis for queue state and progress. Source bytes and AES keys remain outside the job payload.
 
 ## Compatibility
 
