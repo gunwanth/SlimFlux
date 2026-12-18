@@ -1,58 +1,158 @@
 # @slimflux/video-auth
 
-Authorize access to manifests, fragments and AES keys using your application's identity and entitlement checks. [Installation](https://github.com/gunwanth/SlimFlux#installation) · [Route reference](https://github.com/gunwanth/SlimFlux/blob/main/docs/API.md)
+Authorize private HLS playback from the first playlist request through the last fragment and AES key. Your application authenticates users and decides who can watch each asset. SlimFlux issues short-lived sessions and checks them on each request.
 
-## Issue and verify a viewer session
+[Entry points](#entry-points) · [HTTP routes](#http-routes) · [Sessions](#issue-and-verify-tokens) · [Rate limits](#rate-limits) · [Cloud storage](#private-cloud-storage)
 
-ESM and CommonJS with Web Crypto. Keep the random signing secret on your server and trusted edge only.
+## Serve a private video
 
-```js
-import { sessions, assetId } from '@slimflux/video-auth'
-const auth = sessions(crypto.getRandomValues(new Uint8Array(32)))
-const asset = assetId()
-const {token} = await auth.issue(asset,'viewer-id','viewer',900)
-const claims = await auth.verify(token,asset,'viewer')
+```sh
+npm install @slimflux/video-auth@alpha
 ```
 
-Persist the secret across instances. Authenticate and check entitlement before issuance and renewal. Use a Secure HttpOnly cookie named vod. Verify upload sessions separately with scope upload. Call auth.keyResponse(token,asset,keyId,lookup) with a lookup bound to both identifiers. The /edge export provides authorizeMedia(request,auth,serve) for generated media paths before cache access.
+Use Node.js 22+ for this example. You need an existing login system, an access check, and a private directory produced by [video-server](https://www.npmjs.com/package/@slimflux/video-server) using `local('./private')`. No Redis or cloud account is required.
 
-Optional /azure needs @azure/storage-blob. The Node.js /aws adapter loads @aws-sdk/client-s3 and @aws-sdk/s3-request-presigner for S3 signing. Only cloudFront needs @aws-sdk/cloudfront-signer. Cloud signing helpers do not configure private origins or validate CDN deployments.
-
-## Private HLS routes
+The following factory returns a Fetch API handler. Create it **once per process** and pass each matching `Request` to it. Send the resulting `Response` unchanged, including `Set-Cookie`.
 
 ```js
-import { localPlayback } from '@slimflux/video-auth/local'
 import { sessions } from '@slimflux/video-auth'
+import { localPlayback } from '@slimflux/video-auth/local'
 import { rateLimit } from '@slimflux/video-auth/edge'
 
-// Inject these functions from your application. The signing key must be private
-// and stable across processes. Supply at least 32 random bytes.
-export function handler(outputDirectory, signingKey, identify, canView, clientKey) {
-  return localPlayback(outputDirectory, {
-    guard: rateLimit({ clientKey, maxFailures: 10, maxRequests: 300 }),
-    auth: sessions(signingKey), identify, canView, ttlSeconds: 300
+export function createGateway({ secret, identify, canView, clientKey, readKey }) {
+  return localPlayback('./private', {
+    layout: 'direct',
+    auth: sessions(secret),
+    identify,
+    canView,
+    readKey,
+    ttlSeconds: 900,
+    guard: rateLimit({ clientKey, maxFailures: 10, maxRequests: 300 })
   })
 }
 ```
 
-## Limit unauthorized requests
+The following inputs come from your application.
 
-Construct the handler once per process. Supply a synchronous `clientKey(request)` from trusted connection metadata, such as a socket peer address bound to the Request by your server. Never trust an arbitrary forwarding header, cookie, asset ID or bearer token as the key. Missing keys return 403. Without a configured guard the library has no client quota.
+| Input | Contract |
+| --- | --- |
+| `secret` | A private `Uint8Array` of at least 32 random bytes. Persist it in a secret manager and share it across trusted instances. |
+| `identify(request)` | Async. Verify the application login and return a nonempty user ID (up to 256 characters) or `null`. |
+| `canView(subject, asset, sessionId?)` | Async. Return `true` only for an entitled viewer. Check revocation when a session ID is present. |
+| `clientKey(request)` | Synchronous. Resolve a stable client identifier from trusted server or gateway metadata. Never use a raw forwarded header or bearer token. |
+| `readKey(asset, keyId, viewer)` | Needed for encrypted direct output. Fetch exactly 16 bytes as a `Uint8Array` by both IDs, or return `undefined`. Keep keys outside the media tree. |
 
-Pass the same guard to privatePlayback, localPlayback or azurePlayback. For standalone media use `authorizeMedia(request, auth, serve, guard)`. For your own upload route create a separate guard and use `uploadGuard(request, () => authenticateAndUpload(request))` before reading the body. Always check identity, upload scope and permission inside that callback.
+Use the same absolute storage root on both sides if the encoder and gateway have different working directories. The default `layout: 'worker'` expects `<asset>/media/`, `result.json` and a matching `<keyId>.key` inside the asset directory. Direct output has `<asset>/master.m3u8`. Never expose the whole root as static files.
 
-Each client gets a fixed 60 second window by default. Ten 401/403 responses or 300 attempts trigger 429 with Retry-After. Pending requests reserve failure slots, so tune maxFailures above expected parallel HLS requests. Success releases a slot without clearing prior failures. At 10,000 tracked clients new clients receive 503 until space expires. Configure windowMs, maxClients, maxFailures and maxRequests for your workload.
+## HTTP routes
 
-The limiter lives in memory per instance. Multiple workers, restarts and shared addresses affect quotas. Use an upstream shared limiter or a custom RequestGuard for distributed enforcement. Protect session issuance, media and uploads at the gateway as well. Return 401 or 403 for denials instead of throwing. Direct signing helpers do not enforce HTTP quotas. S3 signing accepts 1–3600 seconds.
+Mount the handler at the origin root over HTTPS. HTTP is accepted on loopback only. Forward the original path. A framework prefix such as `/api` must be stripped before dispatch, and the generated media paths must reach the same handler.
 
-Mount the returned Request-to-Response function on the same HTTPS origin as the player. POST /session/{asset} calls identify(request) for your authenticated subject or null. canView(subject,asset,sessionId?) must check entitlement, including revocation when a session ID is supplied. The handler rechecks access on each GET under /{asset}/ and /keys/{asset}/{keyId}. It expects a private worker output directory containing one folder per asset with media/, result.json and the key file. Never serve that directory directly.
+| Method and path | Result |
+| --- | --- |
+| `POST /session/{asset}` | Checks login and entitlement. Returns `{ manifest, expiresAt }` and sets an asset-specific cookie. |
+| `GET /{asset}/master.m3u8` | Adaptive master playlist |
+| `GET /{asset}/{height}/index.m3u8` | Rendition playlist |
+| `GET /{asset}/{height}/init.mp4` and `seg*.m4s` in the same directory | Initialization and media fragments |
+| `GET /keys/{asset}/{keyId}` | Authorized AES key with private, no-store caching |
 
-For a private Azure container use azurePlayback(service,container,{auth,identify,canView,readKey}) from @slimflux/video-auth/azure. Supply an identity-authenticated BlobServiceClient. readKey(asset,keyId,viewer) must look up both identifiers in private storage and return exactly 16 bytes or undefined. The gateway signs each authorized media blob separately and proxies its bytes without exposing a SAS to the player. Use the /edge export privatePlayback with readMedia and readKey for other backends.
+`{asset}` is the lowercase UUID returned by `processVideo`. A session POST with an `Origin` header must match the request origin. The gateway sets `vod-<asset>` with HttpOnly, SameSite=Strict and Secure on HTTPS. The browser sends it on subsequent requests. Never return a signing secret or storage credentials to the player.
 
-The exported isUuid checks canonical lowercase UUIDs with RFC variant and versions 1–8. UUIDs identify objects. Access requires a valid session and entitlement. The gateway sets a separate HttpOnly cookie per asset.
+Use this function in your browser application with [video-playback](https://www.npmjs.com/package/@slimflux/video-playback).
 
-## Shared quotas
+```js
+export async function refresh(assetId) {
+  const response = await fetch('/session/' + encodeURIComponent(assetId), {
+    method: 'POST', credentials: 'same-origin'
+  })
+  if (!response.ok) throw new Error('Session denied: ' + response.status)
+  return response.json()
+}
+```
 
-Redis is optional. The SDK never opens a connection. Import `redisRateLimit` from `@slimflux/video-auth/redis`. Pass a trusted clientKey and an async command function forwarding Redis commands to a server-side connection, for example `command: (name, ...args) => redis.call(name, ...args)`. Configure bounded connection and command timeouts. Use a distinct key prefix per service and tenant in clientKey. This guard reserves pending checks atomically, rejects excess requests with 429 and returns 503 when a reservation fails. Counters expire automatically. Use a dedicated Redis memory budget.
+Pass `refresh: () => refresh(assetId)` to `mount`. The manifest URL stays stable. `expiresAt` is Unix time in **milliseconds**. The gateway checks viewer access again on media and key reads.
 
-Azure origin signers share in-flight delegation-key requests and reuse a key within a signer instance. Create separate signers per account and identity. Dispose of the instance on identity rotation. Each authorized object still receives its own short-lived read signature.
+## Entry points
+
+All public paths support ESM, CommonJS and TypeScript. For example, `const { sessions } = require('@slimflux/video-auth')`. The manifest declares Node.js 22+. The root and edge APIs use Web Crypto and Web Fetch primitives.
+
+| Import | Exports | Requirements |
+| --- | --- | --- |
+| `@slimflux/video-auth` | `assetId`, `isUuid`, `sessions` | Web Crypto and a trusted secret for signing |
+| `@slimflux/video-auth/local` | `localPlayback` | Node filesystem access to private output |
+| `@slimflux/video-auth/edge` | `privatePlayback`, `signedPlayback`, `authorizeMedia`, `mediaPath`, `rateLimit` | Fetch APIs. Provide your storage and identity callbacks. |
+| `@slimflux/video-auth/redis` | `redisRateLimit` | Inject a connected Redis client with scripting support |
+| `@slimflux/video-auth/azure` | `azureOrigin`, `azurePlayback` | `@azure/storage-blob@^12.34.0` |
+| `@slimflux/video-auth/aws` | `s3Origin`, `cloudFront` | Node and the provider-specific peers below |
+
+Root types include `Claims`, `Scope`, `OriginSigner` and `ViewerSigner`. Import `PlaybackPolicy`, `SignedPolicy`, `RateOptions` and `RequestGuard` from `/edge` using `import type`.
+
+## Issue and verify tokens
+
+For your own upload endpoint, authenticate the user, check upload permission and bind the new UUID to that owner. Verify the expected asset and scope before accepting bytes.
+
+```js
+import { assetId, isUuid, sessions } from '@slimflux/video-auth'
+
+export async function issueUpload(secret, subject) {
+  const auth = sessions(secret)
+  const asset = assetId()
+  const { token } = await auth.issue(asset, subject, 'upload', 300)
+  return { asset, token }
+}
+
+export async function verifyUpload(secret, asset, token) {
+  if (!isUuid(asset)) return null
+  return sessions(secret).verify(token, asset, 'upload')
+}
+```
+
+`isUuid` checks canonical lowercase UUIDs (versions 1–8). Anyone can supply a UUID. Require a valid token and current permissions. `verify` returns claims or `null`. Scopes are `upload` and `viewer`. Lifetimes are 1–86,400 seconds, default 900. `auth.keyResponse(token, asset, keyId, lookup)` verifies viewer scope before calling your key lookup.
+
+## Rate limits
+
+Rate limiting is opt-in. The in-memory guard defaults to 300 requests or 10 failures (401/403) per client per 60 seconds. Pending requests reserve failure slots. Allow enough parallelism for HLS. A missing client key returns 403, an exceeded quota returns 429 with `Retry-After`, and a full client map (10,000 by default) returns 503 for new clients. Use a separate guard for uploads.
+
+For a shared quota, replace the guard with the following adapter. Supply your own connected client, e.g. ioredis. The SDK opens no Redis connection.
+
+```js
+import { redisRateLimit } from '@slimflux/video-auth/redis'
+
+export function sharedGuard(redis, clientKey) {
+  return redisRateLimit({
+    clientKey,
+    command: (name, ...args) => redis.call(name, ...args)
+  })
+}
+```
+
+Namespace client keys by service and tenant. Permit `EVALSHA` and `EVAL`, set bounded timeouts and monitor Redis memory. Reservation failure returns 503.
+
+## Private cloud storage
+
+Create one reusable policy with `auth: sessions(secret)`, `identify`, `canView` and `readKey`, plus an optional `guard`. Return `undefined` from `readKey` for clear media. Signers and provider credentials stay on the server.
+
+**Azure Blob Storage** needs a private container and an identity-authenticated `BlobServiceClient` with permission to request user delegation keys and read blobs. The gateway proxies each authorized object using a short-lived read SAS.
+
+```js
+import { azurePlayback } from '@slimflux/video-auth/azure'
+
+export const blobGateway = (service, container, policy) =>
+  azurePlayback(service, container, policy)
+```
+
+**Amazon S3** needs `@aws-sdk/client-s3@^3.1191.0` and `@aws-sdk/s3-request-presigner@^3.1191.0`. Provide an authorized `S3Client` and a private bucket.
+
+```js
+import { s3Origin } from '@slimflux/video-auth/aws'
+import { signedPlayback } from '@slimflux/video-auth/edge'
+
+export const bucketGateway = (client, bucket, policy) =>
+  signedPlayback(s3Origin(client, bucket), policy)
+```
+
+For CloudFront signed cookies install `@aws-sdk/cloudfront-signer@^3.1185.0`. Call `cloudFront(httpsOrigin, keyPairId, privateKey).cookies(asset, expires)` with an HTTPS origin without a trailing slash and a future `Date`. Configure your distribution, trusted key group and private origin separately.
+
+For custom storage use `privatePlayback({ ...policy, readMedia })`. Return a `Response` from `readMedia(object, viewer, signal)`. For a media-only gateway, `mediaPath(path)` recognizes generated paths and `authorizeMedia(request, auth, serve, guard)` validates the viewer token. Enforce your current entitlement rules in `serve` before cache access.
+
+[API reference](https://github.com/gunwanth/SlimFlux/blob/main/docs/API.md) · [Security policy](https://github.com/gunwanth/SlimFlux/blob/main/SECURITY.md) · MIT
