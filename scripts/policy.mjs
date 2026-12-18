@@ -32,6 +32,10 @@ export function inspectText(path, text) {
 }
 
 export function manifest(id, pkg) {
+  // Temporary compatibility while the optional Redis entry lands.
+  const paths = id === "auth" && Object.hasOwn(pkg.exports, "./redis")
+    ? [...entries[id], "redis"]
+    : entries[id];
   assert.equal(pkg.name, "@slimflux/video-" + id);
   assert.equal(pkg.type, "module");
   assert.equal(pkg.main, "./dist/index.cjs");
@@ -58,7 +62,7 @@ export function manifest(id, pkg) {
   );
   for (const range of Object.values(pkg.dependencies ?? {}))
     assert(/^\d+\.\d+\.\d+$/.test(range), "Pin runtime dependencies exactly");
-  for (const name of entries[id]) {
+  for (const name of paths) {
     const file = "./dist/" + name;
     assert.deepEqual(pkg.exports[name === "index" ? "." : "./" + name], {
       import: { types: file + ".d.ts", default: file + ".js" },
@@ -85,7 +89,7 @@ export function manifest(id, pkg) {
     assert(!(field in pkg), id + ": unexpected " + field);
   assert.deepEqual(
     new Set(Object.keys(pkg.exports)),
-    new Set(entries[id].map((e) => (e === "index" ? "." : "./" + e))),
+    new Set(paths.map((e) => (e === "index" ? "." : "./" + e))),
   );
   for (const range of Object.values({
     ...pkg.dependencies,
