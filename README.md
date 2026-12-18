@@ -1,111 +1,285 @@
 # SlimFlux
 
-[SDK load measurements and limits](PERFORMANCE.md) · [Configure request limits](packages/auth/README.md#limit-unauthorized-requests)
+**Private adaptive video for TypeScript and JavaScript applications**
 
-**Private adaptive video for TypeScript applications.** Turn a local MP4 into adaptive HLS, authorize each viewer through your existing identity system, and play the video in a browser. You choose where the media and encryption keys live.
+[![SDK version](https://img.shields.io/badge/SDK-0.1.0--alpha.0-087f6a)](packages/server/package.json)
+[![Node.js](https://img.shields.io/badge/Node.js-22%2B-417E38)](#compatibility)
+[![Modules](https://img.shields.io/badge/modules-ESM%20%2B%20CommonJS-3178C6)](#imports)
+[![License](https://img.shields.io/badge/license-MIT-364152)](LICENSE)
 
-[Quick start](#quick-start) · [System design](#system-design) · [API reference](API.md) · [Docker worker](deploy/README.md) · [Verification status](STATUS.md) · [Security](SECURITY.md)
+Encode a private video once, authorize each viewer through your application, and let the browser adapt to available bandwidth. SlimFlux packages FFmpeg and ffprobe for supported hosts and keeps cloud credentials on the server.
 
-**Alpha** · Node.js 22+ · ESM and CommonJS · [MIT](LICENSE)
+**3 packages** · **10 entry points** · **100 GiB default source limit** · **Up to 5 HLS renditions** · **Optional AES-128**
 
-| Package | Where it runs | What it does |
+[Installation](#installation) · [Imports](#imports) · [CLI](#cli) · [SDK integration](#sdk-integration) · [Storage](#storage) · [System design](#system-design) · [Compatibility](#compatibility) · [Verification](#verification)
+
+## Installation
+
+All three packages use `0.1.0-alpha.0`. This alpha is distributed as local npm archives. Use the [local release registry](docs/RELEASE.md#local-release-registry) to test the alpha tag and verify package integrity. The repository root is a private workspace.
+
+| Package | Install it in | Responsibility |
 | --- | --- | --- |
-| [@slimflux/video-server](packages/server/README.md) | Node.js or a Docker worker | Inspect video, encode HLS, encrypt fragments and write to local or object storage |
-| [@slimflux/video-auth](packages/auth/README.md) | Server or compatible edge runtime | Issue signed sessions, check access and serve protected media and keys |
-| [@slimflux/video-playback](packages/playback/README.md) | Browser | Attach hls.js or native HLS, renew sessions, select quality and report buffering |
+| [`@slimflux/video-server`](packages/server/README.md) | Node.js API or worker | Probe files, stage streams, compress, encrypt and store HLS |
+| [`@slimflux/video-auth`](packages/auth/README.md) | Trusted backend or compatible edge runtime | Issue sessions, check permissions, proxy private media and serve keys |
+| [`@slimflux/video-playback`](packages/playback/README.md) | Browser application | Attach HLS, refresh sessions, select quality and report buffering |
 
-## Quick start
+### Build the archives
 
-See [100 GiB uploads, shell settings and framework imports](INTEGRATION.md) for streaming input, compression, Azure SAS, S3, R2, React and Next.js. The default cap applies to the source before compression.
-
-The demo needs Node.js 22 or later and npm. It generates a short video, builds an encrypted stream and starts a loopback server. No cloud account or Redis instance is required.
+From the SlimFlux repository root, use Node.js 22+ and npm. Keep optional dependencies enabled for the native binaries.
 
 ```sh
-git clone https://github.com/gunwanth/SlimFlux.git
-cd SlimFlux
-npm ci --include=optional
-npm run build
-npm run doctor
-npm run demo
+npm ci --ignore-scripts --include=optional
+npm run packages
+npm run check-pack
 ```
 
-Open the **full private URL** printed in the terminal. Try Auto or select a quality, then seek across a segment boundary. Stop the server with Ctrl+C. To use your own file, run `npm run demo -- "path/to/video.mp4"`. See [examples](examples/README.md) for how local authentication works.
+The build writes three `.tgz` files to the repository root. The package check validates their SHA-512 receipts and exercises ESM, CommonJS and TypeScript imports.
 
-The server package installs FFmpeg and ffprobe through npm for Windows x64, macOS x64/ARM64 and Linux x64/ARM64. Windows on ARM uses x64 emulation. For other systems or custom builds, see [runtime configuration](packages/server/README.md#runtime-and-installation).
+### Install in an application
+
+The commands below assume `SlimFlux/` and your application are sibling directories. Run **one** command in your application. This example installs the encoding and authorization packages together. You can install each archive independently.
+
+```sh
+# npm
+npm install ../SlimFlux/slimflux-video-server-0.1.0-alpha.0.tgz ../SlimFlux/slimflux-video-auth-0.1.0-alpha.0.tgz
+
+# pnpm
+pnpm add file:../SlimFlux/slimflux-video-server-0.1.0-alpha.0.tgz file:../SlimFlux/slimflux-video-auth-0.1.0-alpha.0.tgz
+
+# Yarn
+yarn add file:../SlimFlux/slimflux-video-server-0.1.0-alpha.0.tgz file:../SlimFlux/slimflux-video-auth-0.1.0-alpha.0.tgz
+
+# Bun
+bun add file:../SlimFlux/slimflux-video-server-0.1.0-alpha.0.tgz file:../SlimFlux/slimflux-video-auth-0.1.0-alpha.0.tgz
+```
+
+For browser playback, install the player and its optional Media Source peer. Native HLS is available on supported browsers. A frontend consuming an existing playback API needs no FFmpeg binaries.
+
+```sh
+npm install ../SlimFlux/slimflux-video-playback-0.1.0-alpha.0.tgz hls.js@^1.7.5
+```
+
+## Imports
+
+Import only the entry points that run in the current environment. The package export maps select `.js` and `.d.ts` for ESM or `.cjs` and `.d.cts` for CommonJS.
+
+| Entry point | Main exports | Runtime or optional peer |
+| --- | --- | --- |
+| `@slimflux/video-server` | `processVideo`, `processUpload`, `probe`, `doctor`, `local`, `ladder` | Node.js with packaged FFmpeg and ffprobe |
+| `@slimflux/video-server/queue` | `createVideoQueue`, `createVideoWorker` | BullMQ 5 and Redis |
+| `@slimflux/video-server/azure` | `azure` | Azure Blob ContainerClient |
+| `@slimflux/video-server/s3` | `s3`, `r2` | AWS SDK v3 S3 client |
+| `@slimflux/video-auth` | `assetId`, `isUuid`, `sessions` | Web Crypto |
+| `@slimflux/video-auth/edge` | `privatePlayback`, `signedPlayback`, `authorizeMedia`, `rateLimit`, `mediaPath` | Web Request and Response APIs |
+| `@slimflux/video-auth/local` | `localPlayback` | Node.js filesystem |
+| `@slimflux/video-auth/azure` | `azureOrigin`, `azurePlayback` | Azure Blob SDK |
+| `@slimflux/video-auth/aws` | `s3Origin`, `cloudFront` | AWS S3 client, presigner and CloudFront signer |
+| `@slimflux/video-playback` | `mount` | HTML video element, native HLS or hls.js |
+
+```ts
+// Node.js with TypeScript or ESM
+import { processVideo, local, type Storage } from '@slimflux/video-server'
+import { assetId, sessions } from '@slimflux/video-auth'
+```
+
+```js
+// Node.js with CommonJS
+const { processVideo, local } = require('@slimflux/video-server')
+const { assetId, sessions } = require('@slimflux/video-auth')
+```
+
+## CLI
+
+The encoder runs from the repository checkout. The SDK archives expose library functions and declare no `bin` executable. Use the following commands from the repository root after building.
+
+```sh
+node examples/encode.mjs --help
+node examples/encode.mjs --version
+npm run doctor
+node examples/encode.mjs "path to/input.mp4"
+```
+
+The encoder prints JSON containing `provider`, `assetId`, `manifest`, `keyId` and `compression`. It encrypts fragments and writes the AES key separately. Save the returned asset and key IDs in your application. Use `--` before a filename beginning with a dash.
+
+| Environment variable | Default | Purpose |
+| --- | --- | --- |
+| `SLIMFLUX_STORAGE` | `local` | Select `local`, `azure`, `s3` or `r2` |
+| `SLIMFLUX_OUTPUT` | `.vod/media` | Local media destination |
+| `SLIMFLUX_KEYS` | `.vod/keys` | Private key directory for all CLI providers |
+| `SLIMFLUX_ASSET_ID` | Generated UUID | Use an ID previously reserved by the backend |
+| `SLIMFLUX_MAX_BYTES` | `107374182400` | Per-source byte limit |
+| `SLIMFLUX_CRF` | `24` | H.264 compression, 18–32. Higher values trade quality for size |
+| `FFMPEG_PATH`, `FFPROBE_PATH` | Packaged tools | Override executable paths on the server |
+
+See [PowerShell, Bash and provider settings](docs/INTEGRATION.md) for environment files and required credentials. Keep secrets outside source control and browser bundles.
+
+## SDK integration
+
+### 1. Encode on the server
+
+Your application authenticates the uploader and reserves an asset before reading the file. The example below accepts an application-owned key store. Its `save` callback must persist the key under both IDs before returning.
+
+```ts
+import { local, processVideo, type Encryption } from '@slimflux/video-server'
+import { assetId } from '@slimflux/video-auth'
+
+export async function encode(input: string, save: Encryption['save']) {
+  const result = await processVideo({
+    input,
+    assetId: assetId(),
+    storage: local('./private-media'),
+    encryption: { save, uri: (asset, key) => `/keys/${asset}/${key}` },
+    crf: 24
+  })
+  return result
+}
+```
+
+For a raw incoming stream, call `processUpload` with `body` and optional `contentLength` in place of `input`. It counts actual bytes and stages the complete source before probing. Allow space for the source, the largest temporary rendition and any local output. The host must implement resumable transfers separately. See [streaming input](docs/INTEGRATION.md#raw-uploads-in-node-and-typescript).
+
+### 2. Connect the private gateway
+
+The application supplies a stable signing secret, authenticated identity, entitlement checks, private key lookup and a trusted client identifier. Construct the handler once so rate limits persist between requests.
+
+```ts
+import { sessions } from '@slimflux/video-auth'
+import { localPlayback } from '@slimflux/video-auth/local'
+import { rateLimit, type PlaybackPolicy, type RateOptions } from '@slimflux/video-auth/edge'
+
+type Access = Pick<PlaybackPolicy, 'identify' | 'canView' | 'readKey'>
+
+export function gateway(secret: Uint8Array, access: Access, clientKey: RateOptions['clientKey']) {
+  return localPlayback('./private-media', {
+    ...access,
+    layout: 'direct',
+    auth: sessions(secret),
+    guard: rateLimit({ clientKey }),
+    ttlSeconds: 900
+  })
+}
+```
+
+Mount this Request-to-Response handler on a trusted HTTPS origin. Use at least 32 random bytes for the secret. A UUID identifies a resource. Each request still requires authorization. See [client identity and rate limits](packages/auth/README.md#limit-unauthorized-requests) for shared-address and multi-instance deployment.
+
+| Request | Behavior |
+| --- | --- |
+| `POST /session/{asset}` | Authenticate, check entitlement and return a manifest path, expiry and HttpOnly viewer cookie |
+| `GET /{asset}/master.m3u8` | Return available renditions after viewer validation |
+| `GET /{asset}/{height}/…` | Authorize the variant playlist, initialization file or fragment |
+| `GET /keys/{asset}/{keyId}` | Check both identifiers and return exactly 16 key bytes with private, no-store caching |
+
+### 3. Mount in the browser
+
+```ts
+import { mount } from '@slimflux/video-playback'
+
+export function attach(video: HTMLVideoElement, asset: string) {
+  return mount(video, {
+    async refresh() {
+      const res = await fetch('/session/' + encodeURIComponent(asset), { method: 'POST' })
+      if (!res.ok) throw new Error(`Playback session failed (${res.status})`)
+      return res.json()
+    },
+    onBuffer: ({ state, bufferedSeconds }) => console.log(state, bufferedSeconds)
+  })
+}
+```
+
+Use `const player = await attach(video, asset)` and call `player.destroy()` when the view closes. The player refreshes the session at 75% of its remaining lifetime. Use `player.quality(-1)` for automatic selection with hls.js.
+
+**React and Next.js** — Mount in a client component after the video ref is ready. Use the Node.js runtime for encoding routes and keep `@slimflux/video-server` external to the browser bundle. See the [React lifecycle and Next.js configuration](docs/INTEGRATION.md#nextjs-and-react).
+
+## Storage
+
+Use the same private destination for writes and authorized reads. Every manifest and media object lives under its asset UUID. The worker and direct local layouts differ.
+
+| Destination | Server write | Authorized read |
+| --- | --- | --- |
+| Local directory | `local(root)` | `localPlayback(root, { ...policy, layout: 'direct' })` |
+| Docker worker | Worker stages the asset and commits by rename | `localPlayback(output, policy)` reads the worker layout |
+| Azure Blob | `azure(containerClient)` | `azurePlayback(service, container, policy)` signs each private blob |
+| S3 or Cloudflare R2 | `s3(client, bucket)` or `r2(account, bucket, credentials)` | `signedPlayback(s3Origin(client, bucket), policy)` |
+| Custom provider | Implement `Storage.put` | Implement `OriginSigner.sign` or supply `readMedia` to `privatePlayback` |
+
+Install the optional peers only where you use them.
+
+```sh
+# Queue worker
+npm install bullmq@^5.81.6
+# Azure
+npm install @azure/storage-blob@^12.34.0
+# S3 or R2 with signed playback
+npm install @aws-sdk/client-s3@^3.1191.0 @aws-sdk/s3-request-presigner@^3.1191.0 @aws-sdk/cloudfront-signer@^3.1185.0
+```
+
+Keep the Azure upload SAS separate from playback. The playback gateway uses an identity-authenticated BlobServiceClient to sign a read-only object URL for up to 60 seconds, bounded by the viewer session. The browser receives the object through the gateway. See [storage and request contracts](docs/API.md).
 
 ## System design
 
 ```mermaid
-flowchart TD
-  App["Application · uploads, identity and permissions"]
-  App -->|Stage video and assign asset UUID| Input["Private input file"]
-  App -->|Optional background job| Queue["Redis + BullMQ"]
-  Queue -->|Asset UUID| Worker["Docker worker"]
-  Worker --> Encoder
-  Input --> Encoder["video-server · ffprobe + FFmpeg"]
-  Encoder -->|Playlists and fMP4 fragments| Store["Private filesystem, Azure Blob, S3 or R2"]
-  Encoder -->|Optional AES-128 key| Keys["Private key storage"]
-  Player["video-playback · hls.js or native HLS"] -->|Request or renew session| App
-  App -->|Signed viewer cookie and manifest path| Player
-  Player -->|GET playlists, fragments and keys| Gateway["video-auth · verify session and entitlement"]
-  Gateway -->|Authorized media request| Store
-  Gateway -->|Authorized key request| Keys
-  Gateway -->|Media or key response| Player
+flowchart LR
+  A["Application · authorize upload"] --> B["Private source + UUID"]
+  B --> C["FFprobe + FFmpeg"]
+  B --> Q["Optional BullMQ job"] --> C
+  C --> M["Private HLS storage"]
+  C --> K["Private AES key store"]
+  P["Browser player"] --> G["Session and entitlement gateway"]
+  G --> M
+  G --> K
 ```
 
-### 1. Encode and publish
+FFmpeg generates aligned four-second fragmented MP4 segments at up to 240p, 360p, 480p, 720p and 1080p without upscaling. The encoder measures actual rendition bandwidth and publishes the master last. `compression.outputBytes` includes all published HLS objects. Multiple renditions can exceed the original source size.
 
-The application stages a completed file and assigns an immutable asset UUID. Call `processVideo` directly or submit the UUID to the [background worker](deploy/README.md). Redis tracks queue state and progress. Video bytes and AES keys stay outside the job payload.
+The [Docker worker](deploy/README.md) uses Redis for queue state and progress. Source bytes and AES keys remain outside the job payload.
 
-FFprobe inspects the streams. FFmpeg generates H.264 video at 30 fps with optional AAC audio. The encoder selects up to five renditions from 240p through 1080p without upscaling. Four-second keyframes align the renditions. SlimFlux measures peak and average bandwidth from the finished fragments and publishes the master playlist last.
+## Compatibility
 
-```js
-import { local, processVideo } from '@slimflux/video-server'
-
-const video = await processVideo({
-  input: './clip.mp4',
-  storage: local('./private-media')
-})
-console.log(video.assetId, video.manifest, video.levels)
-```
-
-This minimal example writes clear HLS. For **encrypted playback**, supply the key storage and URI callbacks shown in [the local server](examples/local.mjs). The worker example writes keys outside the media subtree. Never expose the entire worker output directory through a static file server.
-
-### 2. Authorize delivery
-
-Your application authenticates the viewer and checks access to the requested asset. The private handler issues an expiring HttpOnly cookie and checks the session and entitlement on each request. A UUID identifies a resource and grants no permission on its own.
-
-Keep cloud credentials on the server. The Azure handler signs individual origin reads and keeps SAS URLs server-side. The AWS helpers support CloudFront cookies. The [Cloudflare Worker example](examples/worker.mjs) checks the viewer before reading the R2 cache. Live cloud deployments still require verification.
-
-### 3. Play and adapt
-
-Point the browser at the master playlist returned by your session endpoint. Each variant has an initialization file and numbered media fragments. The player renews the session at 75% of the remaining lifetime. Use `onBuffer` and `onQuality` to observe playback. See the [player example](packages/playback/README.md).
-
-## Use the packages in another application
-
-The alpha packages can be built locally. From the repository root run `npm run packages`. In the consuming project install the tarballs you need, adjusting the relative paths.
-
-```sh
-npm install ../SlimFlux/slimflux-video-server-0.1.0-alpha.0.tgz
-npm install ../SlimFlux/slimflux-video-auth-0.1.0-alpha.0.tgz
-npm install ../SlimFlux/slimflux-video-playback-0.1.0-alpha.0.tgz hls.js@1
-```
-
-Cloud adapters and BullMQ use optional peers. See [all ten import paths](API.md) for the dependencies needed by each adapter.
-
-## Development and testing
-
-| Command | What it checks |
+| Area | Coverage |
 | --- | --- |
-| `npm test` | Build, viewer permissions, storage behavior and encrypted HLS decryption |
-| `npm run check-media` | Generate a temporary video and check decoded frame counts, audio and output size |
-| `npm run eval` | Loopback uploads, retrieval integrity and encoding times at three resolutions |
-| `npm run browser` | Chrome playback, seeking, quality selection and session renewal |
-| `npm run check-abr` | Five bitrate levels and automatic quality selection |
-| `npm run check-congestion` | Downgrade timing, stalls, dropped frames and SSIM |
-| `npm run check-pack` | Clean consumer installation and imports after `npm run packages` |
+| Runtime | Node.js 22+ declared by all three packages. Node 22.23.1 tested locally |
+| Imports | ESM, CommonJS and TypeScript declarations for all ten entry points |
+| npm | Local archives tested with npm 9.9.4, 10.9.8 and 11.21.3 |
+| Other package managers | pnpm 12.14.0, Yarn Classic 1.22.22 and Bun 1.4.5 installed all three archives on Windows x64. Node.js loaded the packages and verified FFmpeg and ffprobe after each install |
+| Frameworks | React 19.3.1, Next.js 16.5.3 with Webpack and TypeScript 5.9.3 in a production-build fixture |
+| Native tools | Windows x64, Linux x64/ARM64 and macOS x64/ARM64 packages. Keep optional dependencies enabled |
 
-Browser tests need Chrome. Tests generate their own media in temporary directories. Local reports under `results/` are ignored by Git.
+Bun was tested as an installer. The encoding runtime tested here is Node.js. Install native dependencies on the target machine. See [verification scope](docs/STATUS.md) and [import measurements](docs/PERFORMANCE.md) for limitations.
+
+## Repository map
+
+| Working on | Start here |
+| --- | --- |
+| Uploads, encoding and publication | [Server](packages/server/src/index.ts) coordinates [pipeline](packages/server/src/pipeline), [media](packages/server/src/media), [HLS](packages/server/src/hls) and [local storage](packages/server/src/storage). Cloud and queue adapters remain separate imports. |
+| Viewer access | [Edge policy](packages/auth/src/edge.ts) connects [request handling and origin access](packages/auth/src/gateway) to the application's identity and entitlement checks. |
+| Player behavior | [Mount and teardown](packages/playback/src/index.ts), [session validation](packages/playback/src/session.ts) and [buffer events](packages/playback/src/buffer.ts) |
+| Operations | [Worker deployment](deploy/README.md), [production readiness](docs/PRODUCTION.md) and [verification history](docs/STATUS.md) |
+| Maintenance | [Tests](tests), [build and package checks](scripts) and [CI workflows](.github/workflows) |
+
+Use the package imports above in applications. Source directories are internal and may change.
+
+## Verification
+
+See [dependency injection and release health](docs/RELEASE.md) for runtime costs, optional adapters, security checks and remaining release work.
+
+See [storage and playback on free plans](docs/STORAGE.md) for database-backed media, Supabase Storage, private access and upload limits.
+
+See [stress evaluations](docs/EVALS.md) for resumable upload checks, failure injection, shared Redis quotas and congestion profiles.
+
+| Command | Coverage |
+| --- | --- |
+| `node --test tests/production.test.mjs` | Upload races, publication recovery, worker metrics and key restoration after a build |
+| `node evals/stress.mjs` | Replay protection, storage rollback, denial bursts, encoder comparison and offline Azure signing |
+| `npm run guard` | Staged files, dependency policy and guardrail tests |
+| `node scripts/cycles.mjs` | After building, check workspace dependencies, TypeScript sources, ESM, CommonJS and declarations for cycles |
+| `node scripts/lean.mjs` | After packing, check dependency allowlists, archive checksums and native executable integrity |
+| `npm test` | SDK builds, streaming boundaries, authorization, storage adapters and encrypted HLS |
+| `npm run check-media` | Decoded frames, audio metadata and compression |
+| `npm run check-pack` | Installed archive integrity, native tool discovery and module imports |
+| `npm run eval` | Loopback upload, encoding and retrieval timings |
+| `npm run browser` | Chrome playback, session renewal and seeking |
+| `npm run check-abr` / `npm run check-congestion` | Quality changes, stalls, browser frame drops and SSIM |
+
+See [security controls and vulnerability reporting](SECURITY.md). Cloud signing tests use simulated transports. A live deployment requires separate account and origin checks.
 
 ## License
 

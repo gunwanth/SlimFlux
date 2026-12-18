@@ -14,7 +14,7 @@ import {
 } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
 import { cpus, tmpdir } from "node:os";
-import { join, basename } from "node:path";
+import { join } from "node:path";
 import assert from "node:assert/strict";
 import {
   doctor,
@@ -72,7 +72,7 @@ async function profile(job, row) {
     this.once("exit", () => {
       const ms = elapsed(start);
       if (options.args.includes("-show_streams")) row.probeMs = ms;
-      else row.encodeMs[basename(options.cwd)] = ms;
+      else row.encodeMs[String(options.args.at(-1)).split("/")[0]] = ms;
     });
     return spawn.call(this, options);
   };

@@ -18,6 +18,10 @@ The smoke command creates a synthetic MP4, submits the same UUID twice, checks t
 
 ## Submit a file
 
+Set `SLIMFLUX_STALLED_INTERVAL_MS` to change how frequently workers check stalled jobs. The default is 30,000 ms. The accepted range is 1,000–3,600,000 ms. A 5,000 ms setting trades additional Redis scans for faster recovery after the job lock expires. This does not shorten the lock itself. Use the same setting across workers sharing a queue. Keep publication idempotent because stalled work can run again.
+
+The Compose example runs one Redis instance. For high availability, pass a BullMQ Sentinel connection with the monitored master name, Sentinel addresses and appropriate authentication to both queue and worker. The local failover test uses separate Redis processes on a single machine. Production deployments need independent failure domains and durable storage.
+
 Stage a validated MP4 on the shared volume under an immutable lowercase UUID. Complete the copy before enqueueing. For an existing running example:
 
 ```sh
@@ -68,3 +72,11 @@ const player = await mount(video, {
 ```
 
 Wait times use the browser clock. The callback reports playing on initial playback and recovery. Startup and buffering events require a browser waiting event. Recovery carries elapsed milliseconds. Dropped frames are cumulative browser counters. No telemetry is sent automatically.
+
+## Shared volume admission
+
+Configure all participating workers with the same SLIMFLUX_VOLUME identifier and SLIMFLUX_VOLUME_BYTES budget. Set SLIMFLUX_JOB_BYTES to a conservative per-job scratch and staged output estimate. Omit all three for existing behavior. Use positive integer bytes and a unique volume identifier for each filesystem. Workers on unrelated disks should use distinct identifiers. This feature uses the existing BullMQ connection and the output volume for scratch data.
+
+The atomic Redis check counts outstanding claims and checks physical free space. It deliberately errs toward rejecting work when space is tight. Claims survive process death. After a crash pause writers, reconcile the hash at slimflux:volume:<identifier> against live work and clean orphaned staging directories before resetting the claims for an idle volume. Do not clear claims with active jobs. Use durable, noeviction Redis. Reservations provide admission control only. Enforce filesystem quotas separately. Upload ingress, external writers and retained outputs need independent capacity planning.
+
+The worker defaults to libx264. Set SLIMFLUX_ENCODER=h264_qsv only on tested Quick Sync hosts with device access. In this mode the worker omits CRF. A Docker image alone does not provide device access.

@@ -113,7 +113,51 @@ test("streamed input publishes a UUID hierarchy and exact byte totals, direct lo
       input,
     ]);
     const length = (await stat(input)).size;
+    let pending = 0,
+      peak = 0,
+      drained = false;
+    const barrier = Promise.withResolvers();
+    await assert.rejects(
+      processUpload({
+        body: createReadStream(input),
+        stagingRoot: root,
+        uploadConcurrency: 2,
+        storage: {
+          begin: async () => ({
+            store: {
+              async put(name, file) {
+                assert.ok(file.startsWith(root));
+                pending++;
+                peak = Math.max(peak, pending);
+                try {
+                  if (name.endsWith("init.mp4")) {
+                    await Promise.race([
+                      barrier.promise,
+                      new Promise((r) => setTimeout(r, 3000).unref()),
+                    ]);
+                    throw Error("simulated failure");
+                  }
+                  barrier.resolve();
+                  await new Promise((r) => setTimeout(r, 40));
+                  await stat(file);
+                } finally {
+                  pending--;
+                }
+              },
+            },
+            commit: assert.fail,
+            cleanup: async () => {
+              drained = pending === 0;
+            },
+          }),
+        },
+      }),
+      /simulated failure/,
+    );
+    assert.equal(peak, 2);
+    assert.equal(drained, true);
     const video = await processUpload({
+      uploadConcurrency: 2,
       body: createReadStream(input, { highWaterMark: 4096 }),
       assetId: asset,
       contentLength: length,
@@ -205,6 +249,13 @@ test("queue concurrency is validated before connecting", () => {
       /Queue name/,
     );
   }
+  for (const stalledInterval of [0, 999, 1500.5, 3600001, NaN]) {
+    assert.throws(
+      () =>
+        createVideoWorker({ connection: {}, stalledInterval }, async () => {}),
+      /stalled job check interval/,
+    );
+  }
   assert.throws(
     () => createVideoWorker({ connection: {}, concurrency: 0 }, async () => {}),
     /concurrency/,
@@ -289,21 +340,24 @@ test("scope, asset binding, tampering and expiry before warm cache", async () =>
     403,
   );
 });
-test("Azure uncommitted block is reused on restart", async () => {
-  const file = fileURLToPath(import.meta.url),
-    size = (await stat(file)).size;
-  let block,
-    staged = 0,
+test("Azure uncommitted block is reused on restart", async (t) => {
+  const dir = await mkdtemp("multipart-");
+  const file = dir + "/large",
+    size = 2097153;
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await (await import("node:fs/promises")).writeFile(file, Buffer.alloc(size));
+  const blocks = [];
+  let staged = 0,
     commits = 0;
   const store = azure({
     getBlockBlobClient: () => ({
-      getBlockList: async () => ({ uncommittedBlocks: block ? [block] : [] }),
+      getBlockList: async () => ({ uncommittedBlocks: blocks }),
       stageBlock: async (name, _, size) => {
-        block = { name, size };
+        blocks.push({ name, size });
         staged++;
       },
       commitBlockList: async (ids) => {
-        assert.equal(ids[0], block.name);
+        assert.equal(ids[0], blocks[0].name);
         if (++commits === 1) throw Error("interrupted");
       },
       getProperties: async () => ({ contentLength: size }),
@@ -311,7 +365,7 @@ test("Azure uncommitted block is reused on restart", async () => {
   });
   await assert.rejects(store.put("x", file, "video/mp4"), /interrupted/);
   await store.put("x", file, "video/mp4");
-  assert.equal(staged, 1);
+  assert.equal(staged, 2);
 });
 test("S3 aborts failed multipart uploads", async () => {
   const calls = [];
@@ -470,4 +524,21 @@ test("real encrypted VOD, auth on all objects and fMP4 decryption", async () => 
   } finally {
     await app.close();
   }
+});
+
+test("small Azure objects use a single conditional upload", async () => {
+  let calls = 0;
+  const store = azure({
+    getBlockBlobClient: () => ({
+      upload: async (bytes, length, options) => {
+        calls++;
+        assert.equal(bytes.length, length);
+        assert.equal(options.conditions.ifNoneMatch, "*");
+        assert.equal(options.transactionalContentMD5.length, 16);
+        assert.equal(options.blobHTTPHeaders.blobContentType, "video/mp4");
+      },
+    }),
+  });
+  await store.put("init.mp4", fileURLToPath(import.meta.url), "video/mp4");
+  assert.equal(calls, 1);
 });

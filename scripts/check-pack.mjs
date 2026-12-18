@@ -57,13 +57,20 @@ try {
   );
   await writeFile(
     join(dir, "check.mjs"),
-    imports.map((name) => "import '" + name + "'").join("\n") +
+    [...imports, "@slimflux/video-auth/aws"]
+      .map((name) => "import '" + name + "'")
+      .join("\n") +
       "\nimport '@slimflux/video-auth/edge'\nimport '@slimflux/video-auth/azure'\nimport '@slimflux/video-server/queue'\nimport '@slimflux/video-server/s3'\n",
   );
   execFileSync(process.execPath, ["check.mjs"], { cwd: dir, stdio: "inherit" });
   execFileSync(
     process.execPath,
-    ["-e", imports.map((name) => "require('" + name + "')").join(";")],
+    [
+      "-e",
+      [...imports, "@slimflux/video-auth/aws"]
+        .map((name) => "require('" + name + "')")
+        .join(";"),
+    ],
     { cwd: dir },
   );
   console.log("Standalone ESM and CommonJS imports passed");
@@ -162,7 +169,9 @@ try {
     entries
       .map((name, i) => "import * as m" + i + " from '" + name + "';")
       .join("\n") +
-    "\nimport type {Storage} from '@slimflux/video-server';\nimport {local} from '@slimflux/video-server';const store:Storage=local('test');\n";
+    "\nimport type {Storage} from '@slimflux/video-server';\nimport {local} from '@slimflux/video-server';const store:Storage=local('test');\n" +
+    "import type {PlaybackAdapter} from '@slimflux/video-playback';\n" +
+    "const adapter:PlaybackAdapter=({manifest,validateUrl})=>{validateUrl(manifest);return {destroy(){},levels:()=>[240],quality(level){}}};\n";
   for (const ext of ["mts", "cts"])
     await writeFile(join(withPeers, "check." + ext), ts);
   execFileSync(
@@ -189,3 +198,5 @@ try {
   await rm(withPeers, { recursive: true, force: true });
   await rm(dir, { force: true, recursive: true });
 }
+
+await import("./check-registry.mjs");

@@ -48,28 +48,23 @@ jobs:
           docker run "${opts[@]}" "$image" npm ci --ignore-scripts --include=optional --no-audit --no-fund
           git archive HEAD | tar -x -C "$work"
           docker run "${opts[@]}" --network none "$image" sh -ec '
-            node --test tests/guard.test.mjs
-            npm test
-            npm run check-media
             npm run packages
+            node scripts/cycles.mjs
+            node --test tests/*.test.mjs
+            npm run check-media
           '
   test:
     if: github.event_name == 'push'
     needs: guard
     timeout-minutes: 15
     strategy:
+      fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # Use the Intel pool here. Apple Silicon has an independent workflow.
+        os: [ubuntu-latest, windows-latest, macos-26-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 22
-      - run: npm ci --ignore-scripts --include=optional
-      - run: npm test
-      - run: npm run check-media
-      - run: npm run packages
-      - run: npm run check-pack
+      - uses: ./.github/actions/verify-sdk

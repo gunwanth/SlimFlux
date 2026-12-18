@@ -16,7 +16,7 @@ FROM base AS worker
 RUN mkdir -p /data/input /data/output && chown -R node:node /data
 RUN npm ci --omit=dev --include=optional --ignore-scripts --no-audit --no-fund
 COPY --from=build /app/packages/server/dist packages/server/dist
-COPY deploy/worker.mjs deploy/jobs.mjs deploy/
+COPY deploy/worker.mjs deploy/jobs.mjs deploy/recovery.mjs deploy/metrics.mjs deploy/reservations.mjs deploy/
 ENV NODE_ENV=production
 USER node
 RUN --network=none node --input-type=module -e "import { doctor } from '@slimflux/video-server'; console.log(await doctor())"

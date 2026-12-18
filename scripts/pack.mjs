@@ -1,3 +1,4 @@
+import { release, writeRegistry } from "./registry.mjs";
 import { execFileSync } from "node:child_process";
 import {
   mkdtempSync,
@@ -9,6 +10,7 @@ import {
 import assert from "node:assert/strict";
 import { entries, inspectText, manifest, packageFiles } from "./policy.mjs";
 
+const tokens = release();
 const dir = mkdtempSync(".pack-check-");
 try {
   const reports = JSON.parse(
@@ -32,7 +34,7 @@ try {
     const pkg = JSON.parse(readFileSync(base + "package.json", "utf8"));
     manifest(id, pkg);
     const report = reports.find((r) => r.name === pkg.name);
-    const budget = { auth: 18, playback: 8, server: 20 }[id] * 1024;
+    const budget = tokens.packages[id];
     assert(
       report.size <= budget,
       id + ": compressed package exceeds " + budget + " bytes",
@@ -51,6 +53,7 @@ try {
   }
   for (const file of Object.keys(receipt)) renameSync(dir + "/" + file, file);
   writeFileSync(".pack-integrity.json", JSON.stringify(receipt));
+  writeRegistry();
   console.log("Verified package file lists and wrote local SHA512 checksums");
 } finally {
   rmSync(dir, { recursive: true, force: true });

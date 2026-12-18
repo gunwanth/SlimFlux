@@ -1,0 +1,20 @@
+name: SDK on Apple Silicon
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 4 * * 2'
+permissions:
+  contents: read
+concurrency:
+  group: slimflux-apple-silicon
+  cancel-in-progress: false
+jobs:
+  test:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/verify-sdk

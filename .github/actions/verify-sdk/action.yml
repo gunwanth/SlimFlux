@@ -1,0 +1,28 @@
+name: Verify SlimFlux SDK
+description: Build and test the SDK and its packed consumer on a trusted revision
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      with:
+        node-version: 22
+    - name: Install locked dependencies
+      shell: bash
+      run: npm ci --ignore-scripts --include=optional
+    - name: Build and pack once
+      shell: bash
+      run: npm run packages
+    - name: Check workspace and module dependencies
+      shell: bash
+      run: |
+        node scripts/cycles.mjs
+        node scripts/lean.mjs
+    - name: Test the build and repository guardrails
+      shell: bash
+      run: node --test tests/*.test.mjs
+    - name: Verify decoded media
+      shell: bash
+      run: npm run check-media
+    - name: Verify consumer imports
+      shell: bash
+      run: npm run check-pack

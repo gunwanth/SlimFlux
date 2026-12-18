@@ -4,6 +4,8 @@ SlimFlux is an alpha SDK. The following checks describe local development runs. 
 
 ## Local checks
 
+See the [production review](PRODUCTION.md) for upload limits, the latest congestion measurements and release criteria. The earlier short-buffer benchmark below used a different setup.
+
 | Area | Evidence |
 | --- | --- |
 | Packaging | Ten entry points imported from packed ESM and CommonJS builds with TypeScript declarations. A clean consumer encoded HLS with system tool discovery disabled. |

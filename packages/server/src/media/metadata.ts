@@ -1,0 +1,98 @@
+import type { limits } from "./limits.js";
+export function parseMetadata(
+  stdout: string,
+  sizeBytes: number,
+  policy: ReturnType<typeof limits>,
+) {
+  const { maxSeconds, maxPixels } = policy;
+  type Stream = {
+    index: number;
+    codec_name?: string;
+    profile?: string;
+    pix_fmt?: string;
+    avg_frame_rate?: string;
+    r_frame_rate?: string;
+    nb_frames?: string;
+    bit_rate?: string;
+    sample_rate?: string;
+    channels?: number;
+    channel_layout?: string;
+    tags?: { language?: string; encoder?: string };
+    codec_type: string;
+    width: number;
+    height: number;
+    duration?: string;
+    disposition?: { attached_pic: number };
+    side_data_list?: { rotation?: number }[];
+  };
+  const {
+    streams,
+    format,
+  }: {
+    streams: Stream[];
+    format: {
+      duration?: string;
+      format_name: string;
+      bit_rate?: string;
+      size?: string;
+      tags?: { encoder?: string };
+    };
+  } = JSON.parse(stdout);
+  const v = streams.find(
+    (s) => s.codec_type === "video" && !s.disposition?.attached_pic,
+  );
+  const duration = Number(format.duration ?? v?.duration);
+  if (
+    !v ||
+    !Number.isFinite(duration) ||
+    duration <= 0 ||
+    !(v.width >= 2 && v.height >= 2)
+  )
+    throw Error("Invalid video or duration");
+  if (duration > maxSeconds || v.width * v.height > maxPixels)
+    throw Error("Input exceeds duration or pixel limit");
+  const rotate = v.side_data_list?.some(
+    (s) => Math.abs(s.rotation ?? 0) === 90,
+  );
+  const numeric = (raw?: string) => {
+    const n = Number(raw);
+    return Number.isFinite(n) && n >= 0 ? n : undefined;
+  };
+  const [num, den] = (v.avg_frame_rate ?? "").split("/").map(Number);
+  const streamInfo = (s: Stream) => ({
+    index: s.index,
+    codec: s.codec_name,
+    profile: s.profile,
+    encoder: s.tags?.encoder,
+    duration: numeric(s.duration),
+    bitRate: numeric(s.bit_rate),
+    language: s.tags?.language,
+  });
+  const audioTracks = streams
+    .filter((s) => s.codec_type === "audio")
+    .map((s) => ({
+      ...streamInfo(s),
+      sampleRate: numeric(s.sample_rate),
+      channels: s.channels,
+      channelLayout: s.channel_layout,
+    }));
+  return {
+    width: rotate ? v.height : v.width,
+    height: rotate ? v.width : v.height,
+    duration,
+    audio: audioTracks.length > 0,
+    audioTracks,
+    video: {
+      ...streamInfo(v),
+      pixelFormat: v.pix_fmt,
+      frameCount: numeric(v.nb_frames),
+      averageRate: v.avg_frame_rate,
+      nominalRate: v.r_frame_rate,
+      fps: den > 0 && num > 0 ? num / den : undefined,
+    },
+    sizeBytes,
+    bitRate: numeric(format.bit_rate),
+    encoder: format.tags?.encoder,
+    format: format.format_name,
+  };
+}
