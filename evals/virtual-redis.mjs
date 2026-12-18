@@ -1,4 +1,4 @@
-import { redisRateLimit } from "@slimflux/video-auth/edge";
+import { redisRateLimit } from "@slimflux/video-auth/redis";
 import { reserveVolume } from "../deploy/reservations.mjs";
 import { checkLimiter } from "./limiter.mjs";
 import assert from "node:assert/strict";
@@ -55,9 +55,44 @@ export async function virtualRedis(first, second, root) {
   await Promise.all(accepted.slice(1).map((j) => j.value()));
   await next();
   assert.equal(await first.exists("slimflux:volume:virtual"), 0);
+  const leaseBudget = {
+    volume: "virtual-lease",
+    root,
+    limit: 1048576,
+    bytes: 1048576,
+    leaseMs: 1200,
+  };
+  const held = await reserveVolume(first, leaseBudget);
+  await new Promise((r) => setTimeout(r, 1600));
+  await assert.rejects(
+    reserveVolume(second, leaseBudget),
+    /Insufficient shared/,
+  );
+  await held();
+  assert.equal(await first.exists("slimflux:volume:virtual-lease"), 0);
+  await reserveVolume(first, {
+    ...leaseBudget,
+    leaseMs: 1000,
+    autoRenew: false,
+  });
+  await assert.rejects(
+    reserveVolume(second, leaseBudget),
+    /Insufficient shared/,
+  );
+  await new Promise((r) => setTimeout(r, 1200));
+  const reclaimed = await reserveVolume(second, leaseBudget);
+  await reclaimed();
+  assert.equal(await first.exists("slimflux:volume:virtual-lease"), 0);
   return {
     commands,
     burst,
-    reservations: { accepted: 8, rejected: 92, afterRelease: 1, remaining: 0 },
+    reservations: {
+      accepted: 8,
+      rejected: 92,
+      afterRelease: 1,
+      remaining: 0,
+      heartbeatKeptAlive: true,
+      expiredLeaseReclaimed: true,
+    },
   };
 }

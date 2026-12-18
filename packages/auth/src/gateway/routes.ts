@@ -1,4 +1,5 @@
-import { isUuid, type Claims, type sessions } from "../index.js";
+import { isUuid } from "../core.js";
+import type { Claims, sessions } from "../index.js";
 import type { PlaybackPolicy } from "./policy.js";
 import type { RequestGuard } from "../limit.js";
 // Worker-compatible. Only generated media paths may enter the shared cache.

@@ -1,6 +1,11 @@
 import type { PlaybackPolicy as GatewayPolicy } from "./gateway/policy.js";
-export { redisRateLimit } from "./redis.js";
-export { rateLimit, type RateOptions, type RequestGuard } from "./limit.js";
+import type {
+  RateOptions as LocalOptions,
+  RequestGuard as Guard,
+} from "./limit.js";
+export { rateLimit } from "./limit.js";
+export interface RateOptions extends LocalOptions {}
+export type RequestGuard = Guard;
 export {
   authorizeMedia,
   privatePlayback,

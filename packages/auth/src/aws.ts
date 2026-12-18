@@ -1,7 +1,7 @@
 import type { S3Client } from "@aws-sdk/client-s3";
 import { createRequire } from "node:module";
+import { isUuid } from "./core.js";
 import type { OriginSigner, ViewerSigner } from "./index.js";
-import { isUuid } from "./index.js";
 export function s3Origin(client: S3Client, Bucket: string): OriginSigner {
   return {
     async sign(Key, expiresIn) {

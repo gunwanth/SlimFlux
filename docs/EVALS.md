@@ -52,7 +52,7 @@ The [worker](../deploy/worker.mjs) accepts `SLIMFLUX_KEK_FILE`, a mounted file c
 
 ### Redis, workers and monitoring
 
-Use `redisRateLimit` from `@slimflux/video-auth/edge` with a trusted, tenant-scoped client key and a Redis command adapter. Use bounded connection and command timeouts. Keep service credentials on the server. Redis must accept [Lua scripts](https://redis.io/docs/latest/commands/eval/) for the configured key namespace. Pending checks count against the failure limit. A reservation error returns 503. Use different key namespaces for viewer and upload traffic.
+Use `redisRateLimit` from `@slimflux/video-auth/redis` with a trusted, tenant-scoped client key and a Redis command adapter. Use bounded connection and command timeouts. Keep service credentials on the server. Redis must accept [Lua scripts](https://redis.io/docs/latest/commands/eval/) for the configured key namespace. Pending checks count against the failure limit. A reservation error returns 503. Use different key namespaces for viewer and upload traffic.
 
 Set `SLIMFLUX_EVAL_REDIS_PORT` to a **disposable local Redis** port above 1023. Run `node evals/redis.mjs` for two limiter clients, 1,000 submissions for 100 UUIDs, an injected processor error, worker close and restart, retry and replay checks. The script uses a unique queue and writes `results/redis.json` on success. Remove the disposable instance afterward. An orderly worker restart leaves crash recovery, Redis persistence and failover to be tested separately.
 
@@ -81,3 +81,16 @@ Use a built workspace and an isolated Redis executable. No cloud account or Dock
 | node evals/virtual-cdn.mjs | An injected origin returned a real 59,136-byte AES-128 fragment. A private in-memory fixture served 99 hits across 100 sequential authorized reads with one signature. A blocked subject received 403. An advanced clock forced refetch. Playlists and keys bypassed the cache. |
 
 Generated reports are results/hardware.json, results/redis-recovery.json and results/virtual-cdn.json. The Redis test uses actual local processes on a single host. It does not allocate a physical 100 GiB file, test full-volume exhaustion or guarantee recovery of abandoned claims. The CDN fixture models one origin and one cache namespace. It does not measure Internet latency, real provider authentication or public edge throughput.
+
+## Azure Blob upload without a subscription
+
+From the built workspace, use Node 22.19+ with OpenSSL and the isolated Azurite CLI. On Windows this evaluation defaults to Git for Windows OpenSSL. No Docker, Azure account or npm publishing credentials are needed.
+
+```sh
+npm install --prefix results/azurite-tools --ignore-scripts --no-audit --no-fund azurite@3.38.0
+node evals/azurite.mjs
+```
+
+The evaluation launches a private loopback Blob service with an ephemeral certificate trusted only in the test process. A synthetic six-second MP4 tests committed blocks and a SHA-256 round trip. The same source is streamed through processUpload. The test compares each encrypted HLS package object with the bytes read via azurePlayback and checks decoded frame counts, audio and key access. It checks unsigned, tampered, wrong-object and expired requests, viewer revocation and conditional overwrite protection. The emulator uses basic OAuth with a synthetic identity. Live Entra validation, RBAC, remote networking, durability and provider limits remain untested. Match the emulator to the installed SDK before investigating SAS failures. Azurite 3.35.0 rejected a valid request for the 2026-10-06 service version here.
+
+The test closes its own service, removes temporary keys and media and saves the last successful report in results/azurite.json. Keep the emulator installation outside the SDK dependency tree.

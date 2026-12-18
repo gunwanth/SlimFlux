@@ -75,13 +75,30 @@ assert.deepEqual(root.scripts, {
   "check-pack": "node scripts/check-pack.mjs",
   guard: "node scripts/guard.mjs && node --test tests/guard.test.mjs",
 });
+const tokens = JSON.parse(files.get("tokens.json"));
+assert.deepEqual(Object.keys(tokens).sort(), [
+  "packages",
+  "project",
+  "tag",
+  "version",
+]);
+assert.equal(tokens.project, root.name);
+assert.equal(tokens.tag, "alpha");
+assert.match(tokens.version, /^\d+\.\d+\.\d+-alpha\.\d+$/);
+assert.deepEqual(
+  Object.keys(tokens.packages).sort(),
+  Object.keys(entries).sort(),
+);
 const workspaces = Object.keys(entries).map(
   (id) => "packages/" + id + "/package.json",
 );
 for (const path of files.keys())
   if (path.endsWith("/package.json"))
     assert(workspaces.includes(path), "unexpected manifest");
-for (const id of Object.keys(entries))
-  manifest(id, JSON.parse(files.get("packages/" + id + "/package.json")));
+for (const id of Object.keys(entries)) {
+  const pkg = JSON.parse(files.get("packages/" + id + "/package.json"));
+  manifest(id, pkg);
+  assert.equal(pkg.version, tokens.version, id + ": version mismatch");
+}
 lockfile(JSON.parse(files.get("package-lock.json")));
 console.log("Checked " + files.size + " files in " + (revision || "index"));

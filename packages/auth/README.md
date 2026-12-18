@@ -49,10 +49,10 @@ Mount the returned Request-to-Response function on the same HTTPS origin as the 
 
 For a private Azure container use azurePlayback(service,container,{auth,identify,canView,readKey}) from @slimflux/video-auth/azure. Supply an identity-authenticated BlobServiceClient. readKey(asset,keyId,viewer) must look up both identifiers in private storage and return exactly 16 bytes or undefined. The gateway signs each authorized media blob separately and proxies its bytes without exposing a SAS to the player. Use the /edge export privatePlayback with readMedia and readKey for other backends.
 
-The exported isUuid checks canonical lowercase UUIDs with RFC variant and versions 1–8. UUIDs identify objects. Access requires a valid session and entitlement. The reference implementation uses one active vod cookie per origin.
+The exported isUuid checks canonical lowercase UUIDs with RFC variant and versions 1–8. UUIDs identify objects. Access requires a valid session and entitlement. The gateway sets a separate HttpOnly cookie per asset.
 
 ## Shared quotas
 
-Import `redisRateLimit` from `@slimflux/video-auth/edge`. Pass a trusted clientKey and an async command function forwarding Redis commands to a server-side connection, for example `command: (name, ...args) => redis.call(name, ...args)`. Configure bounded connection and command timeouts. Use a distinct key prefix per service and tenant in clientKey. This guard reserves pending checks atomically, rejects excess requests with 429 and returns 503 when a reservation fails. Counters expire automatically. Use a dedicated Redis memory budget.
+Redis is optional. The SDK never opens a connection. Import `redisRateLimit` from `@slimflux/video-auth/redis`. Pass a trusted clientKey and an async command function forwarding Redis commands to a server-side connection, for example `command: (name, ...args) => redis.call(name, ...args)`. Configure bounded connection and command timeouts. Use a distinct key prefix per service and tenant in clientKey. This guard reserves pending checks atomically, rejects excess requests with 429 and returns 503 when a reservation fails. Counters expire automatically. Use a dedicated Redis memory budget.
 
 Azure origin signers share in-flight delegation-key requests and reuse a key within a signer instance. Create separate signers per account and identity. Dispose of the instance on identity rotation. Each authorized object still receives its own short-lived read signature.

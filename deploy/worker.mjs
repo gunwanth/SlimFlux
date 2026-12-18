@@ -1,4 +1,4 @@
-import { reserveVolume } from "./reservations.mjs";
+import { redisConnection, reserveVolume } from "./reservations.mjs";
 import { workerMetrics } from "./metrics.mjs";
 import { backupKey, committed } from "./recovery.mjs";
 import { createVideoWorker } from "@slimflux/video-server/queue";
@@ -24,18 +24,22 @@ const budget = {
   root: output,
   limit: Number(process.env.SLIMFLUX_VOLUME_BYTES),
   bytes: Number(process.env.SLIMFLUX_JOB_BYTES),
+  leaseMs: Number(process.env.SLIMFLUX_VOLUME_LEASE_MS ?? 60000),
 };
 if (
   [
     volume,
     process.env.SLIMFLUX_VOLUME_BYTES,
     process.env.SLIMFLUX_JOB_BYTES,
+    process.env.SLIMFLUX_VOLUME_LEASE_MS,
   ].some((v) => v !== undefined) &&
   (!volume ||
-    ![budget.limit, budget.bytes].every(
+    ![budget.limit, budget.bytes, budget.leaseMs].every(
       (n) => Number.isSafeInteger(n) && n > 0,
     ) ||
-    budget.bytes > budget.limit)
+    budget.bytes > budget.limit ||
+    budget.leaseMs < 1000 ||
+    budget.leaseMs > 3600000)
 )
   throw Error("Invalid volume reservation settings");
 const encoder = process.env.SLIMFLUX_ENCODER ?? "libx264";
@@ -61,15 +65,16 @@ const metrics = workerMetrics({
   waitMs: Number(process.env.SLIMFLUX_WAIT_ALERT_MS ?? 60000),
   runMs: Number(process.env.SLIMFLUX_RUN_ALERT_MS ?? 900000),
 });
+const queueName = process.env.SLIMFLUX_QUEUE?.trim();
+const connection = redisConnection(process.env);
 const worker = createVideoWorker(
   {
-    connection: {
-      host: process.env.REDIS_HOST || "127.0.0.1",
-      port: Number(process.env.REDIS_PORT || 6379),
-      password: process.env.REDIS_PASSWORD,
-    },
+    ...(queueName ? { name: queueName } : {}),
+    connection,
     concurrency: Number(process.env.WORKER_CONCURRENCY || 1),
     stalledInterval: Number(process.env.SLIMFLUX_STALLED_INTERVAL_MS ?? 30000),
+    lockDuration: Number(process.env.SLIMFLUX_LOCK_DURATION_MS ?? 30000),
+    maxStalledCount: Number(process.env.SLIMFLUX_MAX_STALLED_COUNT ?? 2),
   },
   async ({ assetId }, progress, signal) => {
     const final = join(output, assetId);
@@ -78,8 +83,15 @@ const worker = createVideoWorker(
     if (previous) return previous;
     const input = join(root, "input", assetId + ".mp4");
     if (!(await lstat(input)).isFile()) throw Error("Expected a staged MP4");
+    const leaseAbort = new AbortController();
+    const jobSignal = signal
+      ? AbortSignal.any([signal, leaseAbort.signal])
+      : leaseAbort.signal;
     const release = volume
-      ? await reserveVolume(await worker.client, budget)
+      ? await reserveVolume(await worker.client, {
+          ...budget,
+          onLost: () => leaseAbort.abort(Error("Volume lease lost")),
+        })
       : undefined;
     let stage;
     try {
@@ -98,7 +110,7 @@ const worker = createVideoWorker(
         ...(encoder === "h264_qsv" ? { encoder } : { crf }),
         assetId,
         input,
-        signal,
+        signal: jobSignal,
         storage: {
           async put(key, file, type, s) {
             const relative = key.slice(assetId.length + 1);
@@ -134,7 +146,7 @@ const worker = createVideoWorker(
       await writeFile(join(stage, "result.json"), JSON.stringify(result), {
         flush: true,
       });
-      signal?.throwIfAborted();
+      jobSignal.throwIfAborted();
       try {
         await rename(stage, final);
       } catch (e) {
@@ -145,7 +157,7 @@ const worker = createVideoWorker(
       return result;
     } finally {
       if (stage) await rm(stage, { recursive: true, force: true });
-      await release?.();
+      await release?.().catch(() => {});
     }
   },
 );

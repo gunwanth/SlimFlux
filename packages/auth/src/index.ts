@@ -1,3 +1,5 @@
+import { isUuid } from "./core.js";
+export { isUuid };
 export type Scope = "upload" | "viewer";
 export interface Claims {
   asset: string;
@@ -6,22 +8,13 @@ export interface Claims {
   session: string;
   expiresAt: number;
 }
-export const assetId = () => crypto.randomUUID();
-// Canonical lower-case, RFC variant, versions 1–8. Reject nil and max UUIDs.
-export function isUuid(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(
-      value,
-    )
-  );
-}
 export interface OriginSigner {
   sign(object: string, ttlSeconds: number): Promise<string>;
 }
 export interface ViewerSigner {
   cookies(asset: string, expires: Date): Record<string, string>;
 }
+export const assetId = () => crypto.randomUUID();
 const encode = (bytes: Uint8Array) =>
   btoa(String.fromCharCode(...bytes))
     .replaceAll("+", "-")
@@ -31,9 +24,9 @@ const decode = (value: string) =>
   Uint8Array.from(atob(value.replaceAll("-", "+").replaceAll("_", "/")), (c) =>
     c.charCodeAt(0),
   );
-const utf = new TextEncoder();
 export function sessions(secret: Uint8Array, now = Date.now) {
   if (secret.length < 32) throw Error("Use at least 32 random bytes");
+  const utf = new TextEncoder();
   const key = crypto.subtle.importKey(
     "raw",
     new Uint8Array(secret),

@@ -3,10 +3,10 @@ import type { Encryption } from "../hls/encryption.js";
 import type { Storage } from "../storage/types.js";
 import type { Tools } from "../media/limits.js";
 export interface Job extends Tools {
-  /** H.264 constant rate factor. Higher values trade quality for size. */
+  /** H.264 CRF, 18–32. */
   crf?: number;
   encoder?: "libx264" | "h264_qsv";
-  /** Number of renditions sharing one FFmpeg decode. Defaults to one. */
+  /** Renditions per decode (1–5). */
   batchSize?: number;
   uploadConcurrency?: number;
   stagingRoot?: string;

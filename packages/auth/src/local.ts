@@ -12,8 +12,14 @@ export function localPlayback(
     readKey?: PlaybackPolicy["readKey"];
   },
 ) {
+  let rootPath: Promise<string> | undefined;
+  const resolveRoot = () =>
+    (rootPath ??= realpath(output).catch((e) => {
+      rootPath = undefined;
+      throw e;
+    }));
   async function locate(asset: string, path: string) {
-    const root = await realpath(output);
+    const root = await resolveRoot();
     const dir = join(root, asset);
     const file = await realpath(join(dir, path));
     const rel = relative(dir, file);

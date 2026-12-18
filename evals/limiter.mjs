@@ -1,4 +1,4 @@
-import { redisRateLimit } from "@slimflux/video-auth/edge";
+import { redisRateLimit } from "@slimflux/video-auth/redis";
 import assert from "node:assert/strict";
 export async function checkLimiter(first, second, name) {
   const replicas = await Promise.all(

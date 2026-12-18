@@ -1,21 +1,24 @@
 # SDK load and access checks
 
-## Current archives and imports
+## Import optimization baseline before the short-clip fix
 
-Windows x64 with Node 22.23.1. Each median covers five fresh processes. The server now defers its two binary wrappers and the player accepts an injected engine. The server's measured import heap fell from 1,958 to 1,733 KiB across these runs. Import time varied with system load. This sample does not demonstrate a cold-start speedup.
+Windows x64 with Node 22.23.1. Run `node scripts/loads.mjs` after packaging. Each median covers five fresh processes. Import time excludes process startup and varies with host load. Heap deltas are approximate. Byte counts measure individual ESM files. The Azure and local auth adapters also load the shared edge module. Neither loads Redis.
 
-| Import | Median ms | Heap KiB | ESM gzip bytes |
-| --- | ---: | ---: | ---: |
-| @slimflux/video-auth | 52.31 | 528 | 1044 |
-| @slimflux/video-auth/local | 95.71 | 772 | 1655 |
-| @slimflux/video-auth/azure | 91.5 | 533 | 2063 |
-| @slimflux/video-auth/aws | 71.1 | 592 | 777 |
-| @slimflux/video-auth/edge | 47.47 | 537 | 2549 |
-| @slimflux/video-playback | 46.17 | 526 | 1785 |
-| @slimflux/video-server | 136.37 | 1733 | 5410 |
-| @slimflux/video-server/queue | 75.84 | 605 | 1099 |
-| @slimflux/video-server/azure | 101.46 | 1457 | 672 |
-| @slimflux/video-server/s3 | 86.42 | 1080 | 765 |
+| Import | Median ms | Heap KiB | ESM bytes | ESM gzip bytes |
+| --- | ---: | ---: | ---: | ---: |
+| @slimflux/video-auth | 43.99 | 530 | 1765 | 962 |
+| @slimflux/video-auth/local | 57.92 | 1118 | 1132 | 650 |
+| @slimflux/video-auth/azure | 48.02 | 575 | 977 | 611 |
+| @slimflux/video-auth/aws | 42.1 | 594 | 1120 | 719 |
+| @slimflux/video-auth/edge | 50.16 | 535 | 4282 | 1972 |
+| @slimflux/video-auth/redis | 43.92 | 529 | 1795 | 945 |
+| @slimflux/video-playback | 52.23 | 524 | 3598 | 1682 |
+| @slimflux/video-server | 158.37 | 1735 | 13472 | 5845 |
+| @slimflux/video-server/queue | 43.01 | 592 | 2367 | 1175 |
+| @slimflux/video-server/azure | 46.94 | 755 | 1778 | 959 |
+| @slimflux/video-server/s3 | 51.12 | 755 | 1846 | 977 |
+
+Moving distributed limits into /redis and minifying identifiers reduced the edge entry from 7,744 to 4,282 bytes (2,872 to 1,972 gzip). The playback entry fell from 4,773 to 3,598 bytes. The three compressed archives together went from 38,046 to 36,615 bytes. These totals exclude separately installed dependencies. This comparison measures size only. The before and after runs had different background load.
 
 The [release assessment](RELEASE.md) lists current archive sizes and native tool costs. See the [production assessment](PRODUCTION.md) for throughput and playback.
 

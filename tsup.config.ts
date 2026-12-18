@@ -19,7 +19,27 @@ export default defineConfig({
   shims: !pkg.name.endsWith("playback"),
   minifyWhitespace: true,
   minifySyntax: true,
-  minifyIdentifiers: pkg.name.endsWith("server"),
+  minifyIdentifiers: true,
+  // The Node adapters share the already published gateway. Keep relative links
+  // so consumers resolve the matching format without another package lookup.
+  esbuildPlugins:
+    pkg.name === "@slimflux/video-auth"
+      ? [
+          {
+            name: "share-edge",
+            setup(build) {
+              const path =
+                build.initialOptions.format === "cjs"
+                  ? "./edge.cjs"
+                  : "./edge.js";
+              build.onResolve({ filter: /^\.\/edge\.js$/ }, () => ({
+                path,
+                external: true,
+              }));
+            },
+          },
+        ]
+      : [],
   splitting: false,
   dts: true,
 });

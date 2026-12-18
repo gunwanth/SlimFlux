@@ -31,6 +31,16 @@ try {
   }
   const cli = process.env.npm_execpath;
   assert(cli, "Run through npm run check-pack");
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([k]) =>
+        !/^(?:http_proxy|https_proxy|all_proxy|npm_config_proxy|npm_config_https_proxy)$/i.test(
+          k,
+        ),
+    ),
+  );
+  env.NO_PROXY = "127.0.0.1,localhost";
+  env.no_proxy = "127.0.0.1,localhost";
   await promisify(execFile)(
     process.execPath,
     [
@@ -44,7 +54,7 @@ try {
       "--offline=false",
       "--userconfig=" + join(dir, "empty.npmrc"),
     ],
-    { cwd: dir, timeout: 90000 },
+    { cwd: dir, env, timeout: 90000 },
   );
   for (const { file } of Object.values(index.packages))
     assert.deepEqual(await readFile(join(dir, file)), await readFile(file));

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 
 export const entries = {
-  auth: ["index", "local", "azure", "aws", "edge"],
+  auth: ["index", "local", "azure", "aws", "edge", "redis"],
   playback: ["index"],
   server: ["index", "queue", "azure", "s3"],
 };
@@ -12,12 +12,19 @@ export function inspectText(path, text) {
     path + ": binary or bidi controls",
   );
   assert(
-    !/-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----|(?:gh[pousr]_|github_pat_|npm_)[\w-]{30,}|AKIA[A-Z0-9]{16}|AccountKey=[a-zA-Z0-9+/]{40,}/.test(
+    !/-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----|(?:gh[pousr]_|github_pat_|npm_)[\w-]{30,}|A(?:K|S)IA[A-Z0-9]{16}|AccountKey=[a-zA-Z0-9+/]{40,}|rediss?:\/\/[^/\s:@]*:[^\s@]{8,}@|[?&]sig=[A-Za-z0-9%+/=-]{40,}/.test(
       text,
     ),
     path + ": possible credential",
   );
   if (!/\.(?:[cm]?[jt]s|html|yml|yaml)$|Dockerfile$/.test(path)) return;
+  if (/^packages\/playback\/(?:src|dist)\//.test(path))
+    assert(
+      !/["']node:|\brequire\s*\(\s*["'](?:node:)?(?:fs|path|os|crypto|net|http|https|stream|module|url|child_process|worker_threads)["']/.test(
+        text,
+      ),
+      path + ": Node built-in in browser package",
+    );
   assert(
     !/\beval\s*\(|\bnew\s+Function\s*\(|\bshell\s*:\s*true|\b(?:curl|wget)\b[^\n|]*\|\s*(?:ba)?sh\b/i.test(
       text,
@@ -32,11 +39,22 @@ export function inspectText(path, text) {
 }
 
 export function manifest(id, pkg) {
-  // Temporary compatibility while the optional Redis entry lands.
-  const paths = id === "auth" && Object.hasOwn(pkg.exports, "./redis")
-    ? [...entries[id], "redis"]
-    : entries[id];
   assert.equal(pkg.name, "@slimflux/video-" + id);
+  assert(
+    /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(pkg.version),
+    id + ": invalid version",
+  );
+  assert.equal(pkg.license, "MIT", id + ": unexpected license");
+  assert.equal(pkg.repository?.type, "git", id + ": unexpected repository");
+  assert.equal(
+    pkg.repository?.directory,
+    "packages/" + id,
+    id + ": unexpected repository directory",
+  );
+  assert(
+    typeof pkg.description === "string" && pkg.description.trim().length > 0,
+    id + ": missing description",
+  );
   assert.equal(pkg.type, "module");
   assert.equal(pkg.main, "./dist/index.cjs");
   assert.equal(pkg.module, "./dist/index.js");
@@ -62,7 +80,7 @@ export function manifest(id, pkg) {
   );
   for (const range of Object.values(pkg.dependencies ?? {}))
     assert(/^\d+\.\d+\.\d+$/.test(range), "Pin runtime dependencies exactly");
-  for (const name of paths) {
+  for (const name of entries[id]) {
     const file = "./dist/" + name;
     assert.deepEqual(pkg.exports[name === "index" ? "." : "./" + name], {
       import: { types: file + ".d.ts", default: file + ".js" },
@@ -89,7 +107,7 @@ export function manifest(id, pkg) {
     assert(!(field in pkg), id + ": unexpected " + field);
   assert.deepEqual(
     new Set(Object.keys(pkg.exports)),
-    new Set(paths.map((e) => (e === "index" ? "." : "./" + e))),
+    new Set(entries[id].map((e) => (e === "index" ? "." : "./" + e))),
   );
   for (const range of Object.values({
     ...pkg.dependencies,

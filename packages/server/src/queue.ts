@@ -1,7 +1,8 @@
 import type { ConnectionOptions } from "bullmq";
 import { createRequire } from "node:module";
-const load = createRequire(__filename);
-const bull = (): typeof import("bullmq") => load("bullmq");
+let req: NodeRequire | undefined;
+const bull = (): typeof import("bullmq") =>
+  (req ??= createRequire(__filename))("bullmq");
 
 export interface QueueConfig {
   connection: ConnectionOptions;
@@ -9,13 +10,7 @@ export interface QueueConfig {
 }
 export type VideoTask = { assetId: string };
 export type VideoResult = {
-  compression?: {
-    inputBytes: number;
-    outputBytes: number;
-    savedPercent: number;
-    crf: number | null;
-    objects: number;
-  };
+  compression?: import("./index.js").ProcessResult["compression"];
   manifest: string;
   keyId?: string;
   heights: number[];
@@ -95,7 +90,14 @@ export function createVideoWorker(
     name = defaultName,
     concurrency = 1,
     stalledInterval = 30000,
-  }: QueueConfig & { concurrency?: number; stalledInterval?: number },
+    lockDuration = 30000,
+    maxStalledCount = 2,
+  }: QueueConfig & {
+    concurrency?: number;
+    stalledInterval?: number;
+    lockDuration?: number;
+    maxStalledCount?: number;
+  },
   process: Processor,
 ) {
   if (!Number.isSafeInteger(concurrency) || concurrency < 1)
@@ -106,6 +108,18 @@ export function createVideoWorker(
     stalledInterval > 3600000
   )
     throw Error("Invalid stalled job check interval");
+  if (
+    !Number.isSafeInteger(lockDuration) ||
+    lockDuration < 5000 ||
+    lockDuration > 3600000
+  )
+    throw Error("Invalid worker lock duration");
+  if (
+    !Number.isSafeInteger(maxStalledCount) ||
+    maxStalledCount < 1 ||
+    maxStalledCount > 10
+  )
+    throw Error("Invalid max stalled count");
   const { Worker, UnrecoverableError } = bull();
   return new Worker<VideoTask, VideoResult, "transcode">(
     name,
@@ -141,6 +155,6 @@ export function createVideoWorker(
         keyId: result.keyId,
       };
     },
-    { connection, concurrency, stalledInterval },
+    { connection, concurrency, stalledInterval, lockDuration, maxStalledCount },
   );
 }

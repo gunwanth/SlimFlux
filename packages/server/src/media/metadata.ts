@@ -1,9 +1,42 @@
 import type { limits } from "./limits.js";
+export interface StreamInfo {
+  index: number;
+  codec: string | undefined;
+  profile: string | undefined;
+  encoder: string | undefined;
+  duration: number | undefined;
+  bitRate: number | undefined;
+  language: string | undefined;
+}
+export interface AudioTrackInfo extends StreamInfo {
+  sampleRate: number | undefined;
+  channels: number | undefined;
+  channelLayout: string | undefined;
+}
+export interface VideoTrackInfo extends StreamInfo {
+  pixelFormat: string | undefined;
+  frameCount: number | undefined;
+  averageRate: string | undefined;
+  nominalRate: string | undefined;
+  fps: number | undefined;
+}
+export interface MediaMetadata {
+  width: number;
+  height: number;
+  duration: number;
+  audio: boolean;
+  audioTracks: AudioTrackInfo[];
+  video: VideoTrackInfo;
+  sizeBytes: number;
+  bitRate: number | undefined;
+  encoder: string | undefined;
+  format: string;
+}
 export function parseMetadata(
   stdout: string,
   sizeBytes: number,
   policy: ReturnType<typeof limits>,
-) {
+): MediaMetadata {
   const { maxSeconds, maxPixels } = policy;
   type Stream = {
     index: number;
@@ -59,7 +92,7 @@ export function parseMetadata(
     return Number.isFinite(n) && n >= 0 ? n : undefined;
   };
   const [num, den] = (v.avg_frame_rate ?? "").split("/").map(Number);
-  const streamInfo = (s: Stream) => ({
+  const streamInfo = (s: Stream): StreamInfo => ({
     index: s.index,
     codec: s.codec_name,
     profile: s.profile,

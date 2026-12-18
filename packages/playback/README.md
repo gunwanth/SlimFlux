@@ -1,14 +1,8 @@
 # @slimflux/video-playback
 
-Use same-origin HTTPS manifests or loopback HTTP for development. For a trusted CDN pass exact origins in `allowedOrigins: ["https://media.example.com"]`. The player checks the manifest before mounting and validates HLS.js XHR destinations. Native HLS and redirects require server-side controls such as CSP and a trusted origin. Sessions must have at least 500 ms remaining. HLS.js 401, 403 and 429 errors stop playback. Honor Retry-After in the host application before starting a new session.
+Mount an adaptive video with native HLS or an injected adapter. Install hls.js 1.x for Media Source playback. [Framework integration](https://github.com/gunwanth/SlimFlux/blob/main/docs/INTEGRATION.md)
 
-Attach adaptive HLS to an HTML video element and renew private playback sessions in the background. [Installation](https://github.com/gunwanth/SlimFlux#installation) · [Framework integration](https://github.com/gunwanth/SlimFlux/blob/main/docs/INTEGRATION.md)
-
-## Browser integration
-
-Pass onBuffer(signal) to mount to receive startup, buffering and playing events with position and bufferedSeconds in seconds, waitMs on recovery and cumulative droppedFrames when available. Pause and seek clear pending waits. The callback runs in the browser and does not send telemetry.
-
-ESM for browsers and CommonJS for bundlers. Install hls.js 1.x for Media Source playback. Use native:true to prefer native HLS where supported.
+Use same-origin HTTPS or loopback HTTP. List trusted CDN origins in `allowedOrigins` and configure credentialed CORS. Enforce trusted origins and CSP for redirects and native HLS. For 401, 403 or 429 the hls.js player stops. Honor Retry-After before restarting.
 
 ```js
 import { mount } from '@slimflux/video-playback'
@@ -25,8 +19,6 @@ const player = await mount(document.querySelector('video'), {
 })
 ```
 
-The endpoint sets a credential cookie and returns a stable manifest URL and expiresAt in Unix milliseconds. Use same-origin URLs or configure credentialed CORS. The session renews at 75% of remaining time. Read player.levels() after metadata loads, select player.quality(index) or -1 for automatic quality, and call player.destroy() at teardown. Native playback delegates quality selection to the browser.
+The session endpoint sets a cookie and returns a stable manifest URL and expiresAt in Unix milliseconds (at least 500 ms remaining). Renewal starts at 75% of the remaining lifetime.
 
-## Buffer target
-
-Pass `bufferSeconds` to mount to set the hls.js forward buffer target. It defaults to 12 seconds and accepts integers from 4 through 120. Segment boundaries and network conditions affect the actual buffer. Native HLS manages its own buffer. Use onBuffer to measure waiting and browser frame drops on target devices.
+Use player.levels() after metadata loads and player.quality(index) or -1 for automatic quality. Set bufferSeconds to 4–120 (default 12). Native HLS manages quality and buffering itself. The onBuffer callback reports waits and frame drops locally. Call player.destroy() at teardown.
