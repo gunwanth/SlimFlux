@@ -48,6 +48,28 @@ Run `node evals/storage-concurrency.mjs` for a 24-second 240p source, nine objec
 
 ## Public release gates
 
+### GitHub OIDC
+
+Pushing a version tag matching `v*.*.*` starts the [release workflow](../.github/workflows/release.yml). The tag must match `v` plus the version in tokens.json. The workflow checks repository policy, audits dependencies, runs the four-platform test matrix and simulates publishing all three packages on Linux. Tag pushes always skip the publishing job and receive no OIDC write permission.
+
+For a manual validation, keep `dry_run` enabled. Locally, run `npm run packages` and `node scripts/publish.mjs --dry-run` with registry access.
+
+The live job requires an explicit false input, an alpha tag matching `v` plus the version in tokens.json, a commit reachable from origin/main, and reviewer approval in the GitHub environment `npm-release`. Limit environment deployments to tags matching `v*.*.*-alpha.*`. Only this job requests `id-token: write`. Use the pinned Node and npm versions from the workflow. Never add an npm token.
+
+[npm trust](https://docs.npmjs.com/cli/v11/commands/npm-trust/) requires each package to exist first. Treat first publication as a separate owner-approved operation. Once each name exists, an authenticated owner can configure the following bindings with npm 11.21.3. Complete two-factor verification directly in npm. Append `--dry-run` to preview any binding.
+
+```sh
+npm trust github @slimflux/video-auth --repo gunwanth/SlimFlux --file release.yml --env npm-release --allow-publish
+npm trust github @slimflux/video-playback --repo gunwanth/SlimFlux --file release.yml --env npm-release --allow-publish
+npm trust github @slimflux/video-server --repo gunwanth/SlimFlux --file release.yml --env npm-release --allow-publish
+```
+
+Verify each binding with `npm trust list <package>`. A dry run cannot verify the OIDC exchange. Keep live dispatch disabled until all bindings are confirmed and the workflow is on the default branch.
+
+### Interrupted releases
+
+Rerun the same approved tag. Before publishing anything the script checks every version at the public npm registry. A missing version (HTTP 404) is eligible. An existing version must match the package name, version and SHA-512 digest exactly and is skipped. Other registry errors or mismatches stop the run. If a digest differs, investigate the build and use a new reviewed version where necessary. Retry never overwrites an existing version or moves an existing distribution tag.
+
 The guard requires all eleven exports, including the optional Redis adapter. Follow [the policy change procedure](../SECURITY.md) before changing an export set.
 
 Run the index guard before committing. Verify that the package README links resolve on the public release revision. Confirm scope ownership, require explicit alpha tagging and provenance, and verify all four CI targets on the same commit. A runner allocation failure leaves that platform unverified until a successful rerun. The root npm test command runs a subset. Use the complete suite below.

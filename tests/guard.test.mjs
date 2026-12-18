@@ -7,17 +7,30 @@ import {
   packageFiles,
   lockfile,
 } from "../scripts/policy.mjs";
+import { authorize, pending, planRelease } from "../scripts/publish.mjs";
 
 test("rejects credentials and unsafe execution without running input", () => {
   for (const sample of [
     "ghp_" + "x".repeat(36),
+    "ASIA" + "A".repeat(16),
+    "rediss://:" + "x".repeat(12) + "@redis.example:6379",
+    "https://acct.blob.core.windows.net/c/b?sig=" + "A".repeat(44),
     "ev" + "al('example')",
     "shell" + ": true",
     "\u202e",
   ])
     assert.throws(() => inspectText("demo.ts", sample));
+  inspectText("tests/sample.ts", "https://origin.invalid/a?sig=fixture");
   assert.throws(() =>
     inspectText("packages/playback/src/index.ts", "node:child_process"),
+  );
+  assert.throws(
+    () => inspectText("packages/playback/src/index.ts", 'import "node:fs"'),
+    /Node built-in in browser package/,
+  );
+  assert.throws(
+    () => inspectText("packages/playback/dist/index.cjs", 'require("crypto")'),
+    /Node built-in in browser package/,
   );
 });
 test("denies lifecycle hooks and undeclared package payloads", () => {
@@ -37,6 +50,16 @@ test("denies lifecycle hooks and undeclared package payloads", () => {
   assert.throws(() => manifest("playback", changed));
   pkg.scripts.postinstall = "echo example";
   assert.throws(() => manifest("playback", pkg));
+  const base = JSON.parse(readFileSync("packages/playback/package.json"));
+  assert.throws(() => manifest("playback", { ...base, version: "alpha" }));
+  assert.throws(() => manifest("playback", { ...base, license: "GPL-3.0" }));
+  assert.throws(() =>
+    manifest("playback", {
+      ...base,
+      repository: { ...base.repository, directory: "packages/other" },
+    }),
+  );
+  assert.throws(() => manifest("playback", { ...base, description: "   " }));
   const files = [
     "README.md",
     "LICENSE",
@@ -66,4 +89,192 @@ test("auth exports require the isolated Redis entry and reject extra subpaths", 
   assert.throws(() => manifest("auth", extra));
   delete pkg.exports["./redis"];
   assert.throws(() => manifest("auth", pkg));
+});
+
+test("planRelease enforces matching release tags and alpha dist-tag", () => {
+  const index = {
+    version: "0.1.0-alpha.0",
+    tag: "alpha",
+    packages: {
+      "@slimflux/video-auth": {
+        file: "slimflux-video-auth-0.1.0-alpha.0.tgz",
+        integrity: "sha512-test",
+      },
+      "@slimflux/video-playback": {
+        file: "slimflux-video-playback-0.1.0-alpha.0.tgz",
+        integrity: "sha512-test",
+      },
+      "@slimflux/video-server": {
+        file: "slimflux-video-server-0.1.0-alpha.0.tgz",
+        integrity: "sha512-test",
+      },
+    },
+  };
+  const dry = planRelease({
+    refType: "tag",
+    refName: "v0.1.0-alpha.0",
+    dryRun: true,
+    index,
+  });
+  assert.equal(dry.steps.length, 3);
+  assert.deepEqual(dry.steps[0].args, [
+    "publish",
+    "slimflux-video-auth-0.1.0-alpha.0.tgz",
+    "--tag",
+    "alpha",
+    "--access",
+    "public",
+    "--dry-run",
+  ]);
+  const live = planRelease({
+    refType: "tag",
+    refName: "v0.1.0-alpha.0",
+    dryRun: false,
+    index,
+  });
+  assert.ok(live.steps.every((s) => s.args.includes("--provenance")));
+  for (const refType of [undefined, "branch"])
+    assert.throws(
+      () => planRelease({ index, dryRun: false, refType }),
+      /require a tag/,
+    );
+  assert.throws(
+    () =>
+      planRelease({
+        refType: "tag",
+        refName: "v9.9.9",
+        dryRun: true,
+        index,
+      }),
+    /Release tag does not match version/,
+  );
+  assert.throws(
+    () =>
+      planRelease({
+        index: { ...index, tag: "latest" },
+      }),
+    /Prerelease must not target latest/,
+  );
+});
+
+test("version tag pushes validate without credentials or publication", () => {
+  const workflow = readFileSync(
+    ".github/workflows/release.yml",
+    "utf8",
+  ).replaceAll("\r\n", "\n");
+  const [validation, publication] = workflow.split("\n  publish:\n");
+  assert.match(validation, /on:\n  push:\n    tags:\n      - "v\*\.\*\.\*"/);
+  assert.match(validation, /dry_run:[\s\S]*default: true/);
+  assert.match(validation, /node scripts\/publish\.mjs --dry-run/);
+  assert.doesNotMatch(validation, /id-token: write|--publish\b/);
+  assert.doesNotMatch(workflow, /NPM_TOKEN|NODE_AUTH_TOKEN|_authToken/);
+  assert.equal(
+    publication.trim().split("\n")[0],
+    "if: github.event_name == 'workflow_dispatch' && github.event.inputs.dry_run == 'false' && github.ref_type == 'tag'",
+  );
+  assert.match(publication, /environment: npm-release/);
+  assert.match(publication, /needs: \[guard, verify\]/);
+});
+
+test("live releases require the exact workflow, tag, main ancestry and OIDC", () => {
+  const version = "0.1.0-alpha.0";
+  const ref = "refs/tags/v" + version;
+  const sha = "a".repeat(40);
+  const env = {
+    GITHUB_ACTIONS: "true",
+    GITHUB_EVENT_NAME: "workflow_dispatch",
+    GITHUB_REPOSITORY: "gunwanth/SlimFlux",
+    GITHUB_REF: ref,
+    GITHUB_SHA: sha,
+    GITHUB_REF_TYPE: "tag",
+    GITHUB_REF_NAME: "v" + version,
+    GITHUB_WORKFLOW_REF:
+      "gunwanth/SlimFlux/.github/workflows/release.yml@" + ref,
+    ACTIONS_ID_TOKEN_REQUEST_URL: "fixture",
+    ACTIONS_ID_TOKEN_REQUEST_TOKEN: "fixture",
+  };
+  const calls = [];
+  const git = (...args) => {
+    calls.push(args);
+    return sha;
+  };
+  const check = (patch = {}, run = git, npm = "11.21.3") =>
+    authorize({ version }, { ...env, ...patch }, run, npm);
+  check();
+  assert.deepEqual(calls, [
+    ["rev-parse", "HEAD"],
+    ["rev-parse", ref + "^{commit}"],
+    ["merge-base", "--is-ancestor", sha, "refs/remotes/origin/main"],
+  ]);
+  for (const patch of [
+    { GITHUB_REF: "refs/heads/main" },
+    { GITHUB_REPOSITORY: "fork/repo" },
+    { GITHUB_EVENT_NAME: "push" },
+    { GITHUB_WORKFLOW_REF: "other" },
+    { GITHUB_SHA: "b".repeat(40) },
+    { ACTIONS_ID_TOKEN_REQUEST_TOKEN: "" },
+    { NODE_AUTH_TOKEN: "fixture" },
+    { NPM_TOKEN: "fixture" },
+  ])
+    assert.throws(() => check(patch));
+  assert.throws(() => check({}, git, "10.9.8"));
+  assert.throws(
+    () =>
+      check({}, (cmd) => {
+        if (cmd === "merge-base") throw Error("not on main");
+        return sha;
+      }),
+    /not on main/,
+  );
+});
+
+test("release retries skip only identical versions and fail closed on registry errors", async () => {
+  const version = "0.1.0-alpha.0";
+  const steps = ["auth", "playback", "server"].map((id) => ({
+    name: "@slimflux/video-" + id,
+    integrity: "sha512-" + id,
+  }));
+  const plan = { version, steps };
+  const check = (count, patch = {}) =>
+    pending(plan, async (url) => {
+      const i = steps.findIndex(
+        (s) =>
+          url ===
+          "https://registry.npmjs.org/" +
+            s.name.replaceAll("/", "%2f") +
+            "/" +
+            version,
+      );
+      assert(i >= 0);
+      return i >= count
+        ? { status: 404 }
+        : {
+            status: 200,
+            json: async () => ({
+              name: steps[i].name,
+              version,
+              dist: { integrity: steps[i].integrity },
+              ...(i === count - 1 ? patch : {}),
+            }),
+          };
+    });
+  for (let count = 0; count <= 3; count++)
+    assert.deepEqual(await check(count), steps.slice(count));
+  await assert.rejects(
+    check(3, { dist: { integrity: "changed" } }),
+    /integrity mismatch/,
+  );
+  await assert.rejects(check(1, { name: "other" }));
+  await assert.rejects(check(2, { version: "other" }));
+  for (const status of [401, 403, 429, 500])
+    await assert.rejects(
+      pending(plan, async () => ({ status })),
+      /registry HTTP/,
+    );
+  await assert.rejects(
+    pending(plan, async () => {
+      throw Error("offline");
+    }),
+    /offline/,
+  );
 });
