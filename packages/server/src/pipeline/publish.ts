@@ -15,15 +15,30 @@ import { variantRates } from "../hls/rates.js";
 import { contentType } from "../storage/local.js";
 import { ladder } from "../media/ladder.js";
 import { renditionArgs } from "../media/arguments.js";
-import type { parseMetadata } from "../media/metadata.js";
+import type { MediaMetadata } from "../media/metadata.js";
 import type { Job } from "./job.js";
+import { runPool } from "./pool.js";
+export interface ProcessResult {
+  assetId: string;
+  compression: {
+    crf: number | null;
+    inputBytes: number;
+    outputBytes: number;
+    objects: number;
+    savedPercent: number;
+  };
+  manifest: string;
+  keyId: string | undefined;
+  meta: MediaMetadata;
+  levels: ReturnType<typeof ladder>;
+}
 export async function publish(
   o: Job,
   asset: string,
   crf: number,
-  meta: ReturnType<typeof parseMetadata>,
+  meta: MediaMetadata,
   encode: (args: string[], dir: string) => Promise<void>,
-) {
+): Promise<ProcessResult> {
   const levels = ladder(meta.width, meta.height);
   o.onPlan?.(levels.length);
   const keyId = randomUUID(),
@@ -59,22 +74,20 @@ export async function publish(
         const { height: h, width: w } = level;
         const dir = join(temp, String(h));
 
+        // FFmpeg can round a sub-half-second VOD to zero. Keep EXTINF exact.
         const path = join(dir, "index.m3u8"),
-          list = await readFile(path, "utf8");
+          raw = await readFile(path, "utf8"),
+          list = raw.replace(
+            /^#EXT-X-TARGETDURATION:0$/m,
+            "#EXT-X-TARGETDURATION:1",
+          );
         if (!list.includes("#EXT-X-ENDLIST") || !list.includes(".m4s"))
           throw Error("Incomplete HLS");
         if (uri) await writeFile(path, await encrypt(dir, list, key, uri));
+        else if (list !== raw) await writeFile(path, list);
         const rates = await variantRates(dir, list);
         const files = (await readdir(dir)).filter((f) => f !== "index.m3u8");
-        const width = o.uploadConcurrency ?? 1;
-        for (let start = 0; start < files.length; start += width) {
-          // Drain every in-flight write before rollback or removing its input.
-          const results = await Promise.allSettled(
-            files.slice(start, start + width).map((f) => put(h + "/" + f)),
-          );
-          for (const result of results)
-            if (result.status === "rejected") throw result.reason;
-        }
+        await runPool(files, o.uploadConcurrency ?? 1, (f) => put(h + "/" + f));
         await put(h + "/index.m3u8");
         await rm(dir, { recursive: true, force: true });
         master +=

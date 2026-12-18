@@ -1,18 +1,37 @@
 import type { S3Client } from "@aws-sdk/client-s3";
 import { stat } from "node:fs/promises";
-import { createReadStream } from "node:fs";
+import { runPool } from "./pipeline/pool.js";
 import type { Storage } from "./index.js";
-export function s3(client: S3Client, Bucket: string): Storage {
+let awsSdk: Promise<typeof import("@aws-sdk/client-s3")> | undefined;
+let fsMod: Promise<typeof import("node:fs")> | undefined;
+export function s3(
+  client: S3Client,
+  Bucket: string,
+  opts: { partConcurrency?: number } = {},
+): Storage {
+  const partConcurrency = opts.partConcurrency ?? 1;
+  if (
+    !Number.isInteger(partConcurrency) ||
+    partConcurrency < 1 ||
+    partConcurrency > 8
+  )
+    throw Error("Invalid part concurrency");
   return {
     async put(Key, file, ContentType, abortSignal) {
       abortSignal?.throwIfAborted();
-      const {
-        PutObjectCommand,
-        CreateMultipartUploadCommand,
-        UploadPartCommand,
-        CompleteMultipartUploadCommand,
-        AbortMultipartUploadCommand,
-      } = await import("@aws-sdk/client-s3");
+      const [
+        {
+          PutObjectCommand,
+          CreateMultipartUploadCommand,
+          UploadPartCommand,
+          CompleteMultipartUploadCommand,
+          AbortMultipartUploadCommand,
+        },
+        { createReadStream },
+      ] = await Promise.all([
+        (awsSdk ??= import("@aws-sdk/client-s3")),
+        (fsMod ??= import("node:fs")),
+      ]);
       const { size } = await stat(file);
       const base = { Bucket, Key };
       const options = { abortSignal };
@@ -37,22 +56,34 @@ export function s3(client: S3Client, Bucket: string): Storage {
       if (!UploadId) throw Error("Missing multipart ID");
       const upload = { ...base, UploadId };
       try {
-        const Parts: { PartNumber: number; ETag: string }[] = [];
+        const parts: { start: number; end: number; PartNumber: number }[] = [];
         for (let start = 0; start < size; start += partSize) {
-          const end = Math.min(start + partSize, size) - 1,
-            PartNumber = Parts.length + 1;
-          const { ETag } = await client.send(
-            new UploadPartCommand({
-              ...upload,
-              PartNumber,
-              Body: createReadStream(file, { start, end }),
-              ContentLength: end - start + 1,
-            }),
-            options,
-          );
-          if (!ETag) throw Error("Missing part ETag");
-          Parts.push({ PartNumber, ETag });
+          parts.push({
+            start,
+            end: Math.min(start + partSize, size) - 1,
+            PartNumber: parts.length + 1,
+          });
         }
+        const Parts = new Array<{ PartNumber: number; ETag: string }>(
+          parts.length,
+        );
+        await runPool(
+          parts,
+          partConcurrency,
+          async ({ start, end, PartNumber }, i) => {
+            const { ETag } = await client.send(
+              new UploadPartCommand({
+                ...upload,
+                PartNumber,
+                Body: createReadStream(file, { start, end }),
+                ContentLength: end - start + 1,
+              }),
+              options,
+            );
+            if (!ETag) throw Error("Missing part ETag");
+            Parts[i] = { PartNumber, ETag };
+          },
+        );
         await client.send(
           new CompleteMultipartUploadCommand({
             ...upload,

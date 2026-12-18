@@ -1,4 +1,4 @@
-import type { RequestGuard, RateOptions } from "./limit.js";
+import type { RequestGuard, RateOptions } from "./edge.js";
 // Single-key operations work in Redis Cluster. A generation prevents late completions
 // from changing the counters of a new window.
 const take = `
@@ -30,6 +30,8 @@ export function redisRateLimit({
   "clientKey" | "windowMs" | "maxFailures" | "maxRequests"
 > & { command: (...args: string[]) => Promise<unknown> }): RequestGuard {
   if (
+    typeof command !== "function" ||
+    typeof clientKey !== "function" ||
     ![windowMs, maxFailures, maxRequests].every(
       (n) => Number.isSafeInteger(n) && n > 0,
     ) ||

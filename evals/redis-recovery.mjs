@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn, fork } from "node:child_process";
+import { spawn, fork, execFileSync } from "node:child_process";
 import { randomUUID, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import {
@@ -9,11 +9,13 @@ import {
   writeFile,
   readFile,
   readdir,
+  stat,
 } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import Redis from "ioredis";
+import { mediaTools } from "@slimflux/video-server";
 import {
   createVideoQueue,
   createVideoWorker,
@@ -377,6 +379,27 @@ try {
     await (await automatic.queue.client).call("WAIT", "1", "10000"),
     1,
   );
+  phase = "Sentinel active worker";
+  const done = new Set();
+  let startedCount = 0;
+  const autoWorker = createVideoWorker(
+    {
+      ...sentinelConfig,
+      concurrency: 4,
+      stalledInterval: 3000,
+      lockDuration: 8000,
+      maxStalledCount: 2,
+    },
+    async (task) => {
+      startedCount++;
+      await sleep(150);
+      done.add(task.assetId);
+      return result(task);
+    },
+  );
+  autoWorker.on("error", () => {});
+  connections.add(autoWorker);
+  await until(() => startedCount >= 4 && done.size >= 1, 30000);
   phase = "Sentinel election";
   const promotedAt = Date.now();
   await stop(replica.child);
@@ -392,23 +415,126 @@ try {
   const post = randomUUID();
   await automatic.enqueue(post);
   report.producerReconnectMs = Date.now() - promotedAt;
-  const done = new Set();
   phase = "Sentinel consumer";
-  const autoWorker = createVideoWorker(
-    { ...sentinelConfig, concurrency: 4 },
-    async (task) => {
-      done.add(task.assetId);
-      return result(task);
-    },
-  );
-  autoWorker.on("error", () => {});
-  connections.add(autoWorker);
-  await until(async () => (await automatic.load(true)).completed === 101);
+  await until(async () => (await automatic.load(true)).completed === 101, 60000);
   assert.deepEqual(done, new Set([...batch, post]));
   report.sentinelJobs = done.size;
   await close(autoWorker);
   await close(automatic);
   await save("sentinelFailover");
+  phase = "multi-host worker failover";
+  const media2 = join(root, "media-ha"),
+    kek2 = join(root, "wrap-ha.key"),
+    assetHa = randomUUID(),
+    haQueueName = name + "-ha";
+  await mkdir(join(media2, "input"), { recursive: true });
+  await mkdir(join(media2, "output"), { recursive: true });
+  await writeFile(kek2, randomBytes(32), { mode: 0o600 });
+  execFileSync(
+    mediaTools().ffmpeg,
+    [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc2=size=1280x720:rate=30",
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=frequency=400",
+      "-t",
+      "12",
+      "-c:v",
+      "libx264",
+      "-preset",
+      "ultrafast",
+      "-c:a",
+      "aac",
+      join(media2, "input", assetHa + ".mp4"),
+    ],
+    { windowsHide: true },
+  );
+  const haEnv = {
+    ...process.env,
+    MEDIA_ROOT: media2,
+    SLIMFLUX_QUEUE: haQueueName,
+    REDIS_SENTINELS: sentinels.map((s) => s.host + ":" + s.port).join(","),
+    REDIS_MASTER_NAME: "vod",
+    REDIS_PASSWORD: password,
+    REDIS_SENTINEL_PASSWORD: password,
+    SLIMFLUX_VOLUME: "ha-vol",
+    SLIMFLUX_VOLUME_BYTES: "134217728",
+    SLIMFLUX_JOB_BYTES: "134217728",
+    SLIMFLUX_VOLUME_LEASE_MS: "3000",
+    SLIMFLUX_LOCK_DURATION_MS: "6000",
+    SLIMFLUX_STALLED_INTERVAL_MS: "2000",
+    SLIMFLUX_MAX_STALLED_COUNT: "2",
+    SLIMFLUX_KEK_FILE: kek2,
+    SLIMFLUX_BATCH_SIZE: "1",
+    WORKER_CONCURRENCY: "1",
+  };
+  const haQueue = createVideoQueue({
+    name: haQueueName,
+    connection: sentinelConfig.connection,
+  });
+  haQueue.queue.on("error", () => {});
+  connections.add(haQueue);
+  const enqueueProc = track(
+    fork(new URL("../deploy/jobs.mjs", import.meta.url), ["enqueue", assetHa], {
+      env: haEnv,
+      windowsHide: true,
+    }),
+  );
+  await until(() => !children.has(enqueueProc), 30000);
+  assert.equal(enqueueProc.exitCode, 0);
+  const workerA = track(
+    fork(new URL("../deploy/worker.mjs", import.meta.url), [], {
+      env: haEnv,
+      windowsHide: true,
+    }),
+  );
+  await until(async () => {
+    const s = await haQueue.status(assetHa);
+    return (
+      s?.state === "active" &&
+      Number(s.progress) >= 5 &&
+      (await third.client.exists("slimflux:volume:ha-vol")) === 1
+    );
+  }, 45000);
+  await stop(workerA);
+  assert.equal(await third.client.exists("slimflux:volume:ha-vol"), 1);
+  assert.equal(
+    (await readdir(join(media2, "output"))).some((f) =>
+      f.startsWith(".processing-"),
+    ),
+    true,
+  );
+  const workerB = track(
+    fork(new URL("../deploy/worker.mjs", import.meta.url), [], {
+      env: { ...haEnv, SLIMFLUX_BATCH_SIZE: "4" },
+      windowsHide: true,
+    }),
+  );
+  await until(
+    async () => (await haQueue.status(assetHa))?.state === "completed",
+    120000,
+  );
+  const haStatus = await haQueue.status(assetHa);
+  assert.equal(haStatus.state, "completed");
+  assert.equal(await third.client.exists("slimflux:volume:ha-vol"), 0);
+  const haOut = join(media2, "output", assetHa);
+  const haResult = JSON.parse(
+    await readFile(join(haOut, "result.json"), "utf8"),
+  );
+  assert.equal((await stat(join(haOut, haResult.keyId + ".key"))).size, 16);
+  assert.equal(
+    (await stat(join(haOut, "media", "master.m3u8"))).isFile(),
+    true,
+  );
+  await close(haQueue);
+  await stop(workerB);
+  await save("multiHostWorkerFailover");
 } catch (error) {
   console.error(phase, error.stack.replaceAll(password, "[redacted]"));
   process.exitCode = 1;
@@ -419,7 +545,7 @@ try {
   await rm(root, {
     recursive: true,
     force: true,
-    maxRetries: 4,
-    retryDelay: 250,
+    maxRetries: 20,
+    retryDelay: 500,
   });
 }

@@ -9,7 +9,7 @@
 
 Encode a private video once, authorize each viewer through your application, and let the browser adapt to available bandwidth. SlimFlux packages FFmpeg and ffprobe for supported hosts and keeps cloud credentials on the server.
 
-**3 packages** · **10 entry points** · **100 GiB default source limit** · **Up to 5 HLS renditions** · **Optional AES-128**
+**3 packages** · **11 entry points** · **100 GiB default source limit** · **Up to 5 HLS renditions** · **Optional AES-128**
 
 [Installation](#installation) · [Imports](#imports) · [CLI](#cli) · [SDK integration](#sdk-integration) · [Storage](#storage) · [System design](#system-design) · [Compatibility](#compatibility) · [Verification](#verification)
 
@@ -61,6 +61,8 @@ npm install ../SlimFlux/slimflux-video-playback-0.1.0-alpha.0.tgz hls.js@^1.7.5
 
 ## Imports
 
+Local video processing and private playback require no Redis or BullMQ. Add a guard only where needed. For distributed limits, move `redisRateLimit` from `@slimflux/video-auth/edge` to [`@slimflux/video-auth/redis`](docs/INTEGRATION.md#optional-request-limits).
+
 Import only the entry points that run in the current environment. The package export maps select `.js` and `.d.ts` for ESM or `.cjs` and `.d.cts` for CommonJS.
 
 | Entry point | Main exports | Runtime or optional peer |
@@ -71,6 +73,7 @@ Import only the entry points that run in the current environment. The package ex
 | `@slimflux/video-server/s3` | `s3`, `r2` | AWS SDK v3 S3 client |
 | `@slimflux/video-auth` | `assetId`, `isUuid`, `sessions` | Web Crypto |
 | `@slimflux/video-auth/edge` | `privatePlayback`, `signedPlayback`, `authorizeMedia`, `rateLimit`, `mediaPath` | Web Request and Response APIs |
+| `@slimflux/video-auth/redis` | `redisRateLimit` | Optional server-side Redis command adapter |
 | `@slimflux/video-auth/local` | `localPlayback` | Node.js filesystem |
 | `@slimflux/video-auth/azure` | `azureOrigin`, `azurePlayback` | Azure Blob SDK |
 | `@slimflux/video-auth/aws` | `s3Origin`, `cloudFront` | AWS S3 client, presigner and CloudFront signer |
@@ -237,7 +240,7 @@ The [Docker worker](deploy/README.md) uses Redis for queue state and progress. S
 | Area | Coverage |
 | --- | --- |
 | Runtime | Node.js 22+ declared by all three packages. Node 22.23.1 tested locally |
-| Imports | ESM, CommonJS and TypeScript declarations for all ten entry points |
+| Imports | ESM, CommonJS and TypeScript declarations for all eleven entry points |
 | npm | Local archives tested with npm 9.9.4, 10.9.8 and 11.21.3 |
 | Other package managers | pnpm 12.14.0, Yarn Classic 1.22.22 and Bun 1.4.5 installed all three archives on Windows x64. Node.js loaded the packages and verified FFmpeg and ffprobe after each install |
 | Frameworks | React 19.3.1, Next.js 16.5.3 with Webpack and TypeScript 5.9.3 in a production-build fixture |

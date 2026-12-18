@@ -1,4 +1,4 @@
-import type { sessions, Claims } from "../index.js";
+import type { Claims, sessions } from "../index.js";
 import type { RequestGuard } from "../limit.js";
 export interface PlaybackPolicy {
   guard?: RequestGuard;

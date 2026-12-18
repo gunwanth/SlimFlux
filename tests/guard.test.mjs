@@ -57,3 +57,13 @@ test("rejects nonregistry tarballs and missing integrity", () => {
   delete dep.integrity;
   assert.throws(() => lockfile(lock));
 });
+
+test("auth exports require the isolated Redis entry and reject extra subpaths", () => {
+  const pkg = JSON.parse(readFileSync("packages/auth/package.json", "utf8"));
+  manifest("auth", pkg);
+  const extra = structuredClone(pkg);
+  extra.exports["./unapproved"] = pkg.exports["./redis"];
+  assert.throws(() => manifest("auth", extra));
+  delete pkg.exports["./redis"];
+  assert.throws(() => manifest("auth", pkg));
+});

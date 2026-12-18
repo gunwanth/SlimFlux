@@ -55,25 +55,55 @@ try {
     ],
     { cwd: dir, stdio: "inherit" },
   );
+  // Inspect the installed manifests, so new subpaths cannot skip the peer-free check.
+  const standalone = [];
+  const peers = new Set();
+  for (const name of imports) {
+    const pkg = JSON.parse(
+      await readFile(join(dir, "node_modules", name, "package.json"), "utf8"),
+    );
+    for (const path of Object.keys(pkg.exports))
+      standalone.push(name + path.slice(1));
+    for (const peer of Object.keys(pkg.peerDependencies)) peers.add(peer);
+  }
   await writeFile(
     join(dir, "check.mjs"),
-    [...imports, "@slimflux/video-auth/aws"]
-      .map((name) => "import '" + name + "'")
-      .join("\n") +
-      "\nimport '@slimflux/video-auth/edge'\nimport '@slimflux/video-auth/azure'\nimport '@slimflux/video-server/queue'\nimport '@slimflux/video-server/s3'\n",
+    `
+    import assert from "node:assert/strict";
+    import { createRequire, syncBuiltinESMExports } from "node:module";
+    import { Socket } from "node:net";
+    import child from "node:child_process";
+    const require = createRequire(import.meta.url);
+    for (const peer of ${JSON.stringify([...peers])}) {
+      assert.throws(() => require.resolve(peer), { code: "MODULE_NOT_FOUND" }, peer);
+    }
+    const calls = [];
+    function blocked() { calls.push("attempt"); throw Error("Unexpected import side effect"); }
+    Socket.prototype.connect = globalThis.fetch = blocked;
+    for (const key of ["spawn","spawnSync","exec","execSync","execFile","execFileSync","fork"]) child[key] = blocked;
+    syncBuiltinESMExports();
+    for (const name of ${JSON.stringify(standalone)}) {
+      const esm = await import(name);
+      const cjs = require(name);
+      assert.deepEqual(Object.keys(esm).sort(), Object.keys(cjs).sort());
+      if (name === "@slimflux/video-auth/redis") {
+        assert.deepEqual(Object.keys(esm), ["redisRateLimit"]);
+        esm.redisRateLimit({clientKey: () => "example", command: blocked});
+      } else assert.ok(!("redisRateLimit" in esm));
+    }
+    await new Promise(done => setImmediate(done));
+    assert.deepEqual(calls, []);
+  `,
   );
-  execFileSync(process.execPath, ["check.mjs"], { cwd: dir, stdio: "inherit" });
-  execFileSync(
-    process.execPath,
-    [
-      "-e",
-      [...imports, "@slimflux/video-auth/aws"]
-        .map((name) => "require('" + name + "')")
-        .join(";"),
-    ],
-    { cwd: dir },
+  execFileSync(process.execPath, ["check.mjs"], {
+    cwd: dir,
+    stdio: "inherit",
+    env: { ...process.env, NODE_PATH: "" },
+  });
+  console.log(
+    standalone.length +
+      " ESM and CommonJS entry points imported without optional peers or outbound calls",
   );
-  console.log("Standalone ESM and CommonJS imports passed");
   // A system installation or a developer's overrides must not mask missing
   // platform dependencies in the actual tarball consumer.
   const isolated = Object.fromEntries(
@@ -170,6 +200,9 @@ try {
       .map((name, i) => "import * as m" + i + " from '" + name + "';")
       .join("\n") +
     "\nimport type {Storage} from '@slimflux/video-server';\nimport {local} from '@slimflux/video-server';const store:Storage=local('test');\n" +
+    "import {redisRateLimit} from '@slimflux/video-auth/redis';\n" +
+    "import type {RequestGuard} from '@slimflux/video-auth/edge';\n" +
+    "const guard:RequestGuard=redisRateLimit({clientKey:()=> 'trusted',command:async(...args:string[])=>args.length});\n" +
     "import type {PlaybackAdapter} from '@slimflux/video-playback';\n" +
     "const adapter:PlaybackAdapter=({manifest,validateUrl})=>{validateUrl(manifest);return {destroy(){},levels:()=>[240],quality(level){}}};\n";
   for (const ext of ["mts", "cts"])

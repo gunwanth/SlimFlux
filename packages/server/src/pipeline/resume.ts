@@ -24,7 +24,7 @@ function basePath(root: string, id: string) {
   return join(root, id);
 }
 
-/** Recover the authoritative offset after a lost response. Never return local paths to clients. */
+/** Resume offset. */
 export async function uploadStatus(root: string, assetId: string) {
   const base = basePath(root, assetId),
     lock = base + ".lock";
@@ -60,7 +60,7 @@ export async function uploadStatus(root: string, assetId: string) {
   }
 }
 
-/** Trusted private root and authenticated, immutable asset id. One chunk per call. */
+/** One authenticated chunk in a private root. */
 export async function appendUpload(o: {
   root: string;
   assetId: string;

@@ -57,6 +57,16 @@
         "types": "./dist/edge.d.cts",
         "default": "./dist/edge.cjs"
       }
+    },
+    "./redis": {
+      "import": {
+        "types": "./dist/redis.d.ts",
+        "default": "./dist/redis.js"
+      },
+      "require": {
+        "types": "./dist/redis.d.cts",
+        "default": "./dist/redis.cjs"
+      }
     }
   },
   "engines": {

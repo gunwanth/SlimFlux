@@ -1,3 +1,4 @@
+import { redisConnection } from "./reservations.mjs";
 import { createVideoQueue } from "@slimflux/video-server/queue";
 import { mediaTools } from "@slimflux/video-server";
 import { randomUUID } from "node:crypto";
@@ -7,12 +8,14 @@ import { execFileSync } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import assert from "node:assert/strict";
 
+const queueName = process.env.SLIMFLUX_QUEUE?.trim();
 const q = createVideoQueue({
+  ...(queueName ? { name: queueName } : {}),
   connection: {
-    host: process.env.REDIS_HOST || "127.0.0.1",
-    port: Number(process.env.REDIS_PORT || 6379),
-    password: process.env.REDIS_PASSWORD,
-    maxRetriesPerRequest: 1,
+    ...redisConnection(process.env),
+    ...(!process.env.REDIS_SENTINELS?.trim()
+      ? { maxRetriesPerRequest: 1 }
+      : {}),
   },
 });
 q.queue.on("error", (e) => console.error(e.message));

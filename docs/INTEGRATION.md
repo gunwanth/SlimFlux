@@ -88,9 +88,27 @@ import { s3Origin } from '@slimflux/video-auth/aws'
 import { signedPlayback, rateLimit } from '@slimflux/video-auth/edge'
 ```
 
-Install the [optional peers](API.md) for the providers you import. For R2 configure the signing S3Client with region `auto` and the same account endpoint as the uploader. Supply auth, identify, canView, readKey and a trusted per-client guard through the [playback policy](../packages/auth/README.md). readKey must check the asset and key IDs against the stored result and use private key storage.
+Install the [optional peers](API.md) for the providers you import. For R2 configure the signing S3Client with region `auto` and the same account endpoint as the uploader. Supply auth, identify, canView, readKey and optionally a per-client guard through the [playback policy](../packages/auth/README.md). readKey must check the asset and key IDs against the stored result and use private key storage.
 
 POST `/session/<uuid>` returns an HttpOnly viewer cookie and `/<uuid>/master.m3u8`. Each request is authorized separately, including playlists, init files, fragments and key requests. Azure playback uses an identity-authenticated BlobServiceClient with delegation access. It signs just the requested blob read for up to 60 seconds, bounded by session expiry. The uploader's container SAS is separate. Never expose either credential in the player, Redis, logs or NEXT_PUBLIC variables.
+
+## Optional request limits
+
+Core processing and private playback run without Redis, BullMQ or Docker. Session validation and the application’s canView check still run when guard is omitted. If your gateway already limits requests, omit the SDK guard. For a single process, import rateLimit from @slimflux/video-auth/edge. For shared counters, move the old redisRateLimit import from /edge to /redis.
+
+```ts
+import { redisRateLimit } from '@slimflux/video-auth/redis'
+import type { RequestGuard } from '@slimflux/video-auth/edge'
+
+export function sharedGuard(
+  clientKey: (request: Request) => string | null,
+  command: (...args: string[]) => Promise<unknown>
+): RequestGuard {
+  return redisRateLimit({ clientKey, command })
+}
+```
+
+Pass the returned function as guard in your playback policy. Use a trusted tenant and client identity. Forward commands to a server-side connection with bounded timeouts. EVALSHA and EVAL run on request admission and completion. Importing the module and creating a guard do not open a connection. The /queue adapter is independent and still requires BullMQ and Redis for background jobs.
 
 ## Next.js and React
 

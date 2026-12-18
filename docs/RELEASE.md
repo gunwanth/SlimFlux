@@ -48,17 +48,19 @@ Run `node evals/storage-concurrency.mjs` for a 24-second 240p source, nine objec
 
 ## Public release gates
 
+The guard requires all eleven exports, including the optional Redis adapter. Follow [the policy change procedure](../SECURITY.md) before changing an export set.
+
 Run the index guard before committing. Verify that the package README links resolve on the public release revision. Confirm scope ownership, require explicit alpha tagging and provenance, and verify all four CI targets on the same commit. A runner allocation failure leaves that platform unverified until a successful rerun. The root npm test command runs a subset. Use the complete suite below.
 
 ## What consumers install
 
 | Package | Required npm dependencies | Optional peers | Archive | Archive limit |
 | --- | ---: | ---: | ---: | ---: |
-| @slimflux/video-auth | 0 | 4 | 15,090 B | 18 KiB |
-| @slimflux/video-playback | 0 | 1 | 5,351 B | 8 KiB |
-| @slimflux/video-server | 2 | 3 | 20,241 B | 20 KiB |
+| @slimflux/video-auth | 0 | 4 | 13,953 B | 18 KiB |
+| @slimflux/video-playback | 0 | 1 | 5,098 B | 8 KiB |
+| @slimflux/video-server | 2 | 3 | 17,618 B | 20 KiB |
 
-The server archive has 239 bytes of headroom. Its separately installed Windows FFmpeg and FFprobe executables total 210,644,992 bytes, about 200.9 MiB. Keep the server package on processing hosts. The private workspace also installs BullMQ for the deployed worker. Applications using only local encoding can omit that peer. The toolchain and provider clients used for development stay out of the archives.
+The server archive has 2,862 bytes of headroom. Its separately installed Windows FFmpeg and FFprobe executables total 210,644,992 bytes, about 200.9 MiB. Keep the server package on processing hosts. The private workspace also installs BullMQ for the deployed worker. Applications using only local encoding can omit that peer. The toolchain and provider clients used for development stay out of the archives.
 
 ## Adapter boundaries
 
@@ -120,4 +122,4 @@ npm audit
 npm audit signatures
 ```
 
-The local run passed 36 tests and ten installed entry points across ESM, CommonJS and TypeScript. Check the same revision on all supported runners, validate private origins with live test identities, test full-size staging and confirm cross-host queue recovery before a stable release. Keep release credentials outside the repository.
+The local run passed 44 tests and eleven installed entry points across ESM, CommonJS and TypeScript. Check the same revision on all supported runners, validate private origins with live test identities, test full-size staging and confirm cross-host queue recovery before a stable release. Keep release credentials outside the repository.

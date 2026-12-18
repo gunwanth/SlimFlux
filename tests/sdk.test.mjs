@@ -21,6 +21,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import {
   probe,
+  processVideo,
   processUpload,
   DEFAULT_MAX_BYTES,
   mediaTools,
@@ -40,6 +41,54 @@ import {
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { localPlayback } from "@slimflux/video-auth/local";
+
+test("short clear and encrypted VOD keep exact durations and a positive target", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "slimflux-short-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const input = join(root, "short.mp4");
+  execFileSync(mediaTools().ffmpeg, [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "testsrc2=size=640x360:rate=30",
+    "-frames:v",
+    "9",
+    "-c:v",
+    "libx264",
+    input,
+  ]);
+  for (const secure of [false, true]) {
+    const result = await processVideo({
+      input,
+      storage: local(root),
+      batchSize: 2,
+      encryption: secure
+        ? {
+            uri: (a, k) => "/keys/" + a + "/" + k,
+            save: async () => {},
+          }
+        : undefined,
+    });
+    assert.deepEqual(
+      result.levels.map((l) => l.height),
+      [240, 360],
+    );
+    for (const { height } of result.levels) {
+      const playlist = await readFile(
+        join(root, result.assetId, String(height), "index.m3u8"),
+        "utf8",
+      );
+      assert.match(playlist, /^#EXT-X-TARGETDURATION:1$/m);
+      assert.deepEqual(
+        [...playlist.matchAll(/#EXTINF:([\d.]+)/g)].map((m) => Number(m[1])),
+        [0.3],
+      );
+      assert.equal(playlist.includes("#EXT-X-KEY:METHOD=AES-128"), secure);
+    }
+  }
+});
 
 test("bounded streaming rejects overflows, truncation and cancellation without publishing", async () => {
   assert.equal(DEFAULT_MAX_BYTES, 107374182400);
@@ -254,6 +303,19 @@ test("queue concurrency is validated before connecting", () => {
       () =>
         createVideoWorker({ connection: {}, stalledInterval }, async () => {}),
       /stalled job check interval/,
+    );
+  }
+  for (const lockDuration of [0, 4999, 3600001, NaN]) {
+    assert.throws(
+      () => createVideoWorker({ connection: {}, lockDuration }, async () => {}),
+      /worker lock duration/,
+    );
+  }
+  for (const maxStalledCount of [0, 11, 1.5, NaN]) {
+    assert.throws(
+      () =>
+        createVideoWorker({ connection: {}, maxStalledCount }, async () => {}),
+      /max stalled count/,
     );
   }
   assert.throws(

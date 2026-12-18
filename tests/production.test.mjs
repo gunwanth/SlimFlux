@@ -19,8 +19,9 @@ import {
   processUpload,
   local,
 } from "@slimflux/video-server";
-import { redisRateLimit } from "@slimflux/video-auth/edge";
+import { redisRateLimit } from "@slimflux/video-auth/redis";
 import { backupKey, committed } from "../deploy/recovery.mjs";
+import { redisConnection } from "../deploy/reservations.mjs";
 
 async function scratch(t) {
   const root = await mkdtemp(join(tmpdir(), "slimflux-test-"));
@@ -216,4 +217,63 @@ test("unsupported encoder combinations are rejected before upload", async () => 
       /Invalid encoder/,
     );
   }
+});
+
+test("redisConnection parses single-host, Sentinel, and TLS configs", () => {
+  assert.deepEqual(redisConnection({}), {
+    host: "127.0.0.1",
+    port: 6379,
+    password: undefined,
+  });
+  assert.deepEqual(
+    redisConnection({
+      REDIS_HOST: "redis.internal",
+      REDIS_PORT: "6380",
+      REDIS_PASSWORD: "pw",
+      REDIS_TLS: "true",
+    }),
+    {
+      host: "redis.internal",
+      port: 6380,
+      password: "pw",
+      tls: {},
+    },
+  );
+  assert.deepEqual(
+    redisConnection({
+      REDIS_SENTINELS: "127.0.0.1:26379, [::1]:26380",
+      REDIS_MASTER_NAME: "vod",
+      REDIS_PASSWORD: "pw",
+      REDIS_SENTINEL_PASSWORD: "spw",
+      REDIS_TLS: "true",
+    }),
+    {
+      sentinels: [
+        { host: "127.0.0.1", port: 26379 },
+        { host: "::1", port: 26380 },
+      ],
+      name: "vod",
+      password: "pw",
+      sentinelPassword: "spw",
+      tls: {},
+      sentinelTLS: {},
+    },
+  );
+  assert.throws(
+    () => redisConnection({ REDIS_SENTINELS: "127.0.0.1:26379" }),
+    /REDIS_MASTER_NAME/,
+  );
+  for (const bad of [
+    "127.0.0.1",
+    "127.0.0.1:0",
+    "::1:26379",
+    "127.0.0.1:26379,",
+  ]) {
+    assert.throws(
+      () =>
+        redisConnection({ REDIS_SENTINELS: bad, REDIS_MASTER_NAME: "vod" }),
+      /REDIS_SENTINELS/,
+    );
+  }
+  assert.throws(() => redisConnection({ REDIS_PORT: "99999" }), /REDIS_PORT/);
 });
