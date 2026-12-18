@@ -65,7 +65,7 @@ export function encode(req: IncomingMessage, assetId: string, storage: Storage, 
 }
 ```
 
-This snippet writes clear HLS. See [the encoder](examples/encode.mjs) for AES key handling. Pass a trusted existing stagingRoot for large incoming files. Set TMPDIR on Unix or TEMP and TMP on Windows for encoder scratch space. Budget for the full source, the largest temporary rendition and any local output. The SDK checks the declared length and counts streamed bytes even when length is absent. The upload is staged before FFprobe starts. Partial cloud uploads may need cleanup if processing fails. Publish access only after the master is committed.
+This snippet writes clear HLS. See [the encoder](../examples/encode.mjs) for AES key handling. Pass a trusted existing stagingRoot for large incoming files. Set TMPDIR on Unix or TEMP and TMP on Windows for encoder scratch space. Budget for the full source, the largest temporary rendition and any local output. The SDK checks the declared length and counts streamed bytes even when length is absent. The upload is staged before FFprobe starts. Partial cloud uploads may need cleanup if processing fails. Publish access only after the master is committed.
 
 The default 100 GiB input limit is 107,374,182,400 bytes. Upstream proxies, hosting platforms and storage services have their own limits. For multi-hour transfers use resumable object uploads followed by a worker with a staged source. The SDK does not supply a resumable HTTP endpoint. CRF 18–32 controls H.264 compression. Higher values typically reduce size and quality. `compression.outputBytes` sums all HLS objects including playlists and AES padding. It excludes the source and separate key. Savings can be negative when generating multiple renditions.
 
@@ -88,7 +88,7 @@ import { s3Origin } from '@slimflux/video-auth/aws'
 import { signedPlayback, rateLimit } from '@slimflux/video-auth/edge'
 ```
 
-Install the [optional peers](API.md) for the providers you import. For R2 configure the signing S3Client with region `auto` and the same account endpoint as the uploader. Supply auth, identify, canView, readKey and a trusted per-client guard through the [playback policy](packages/auth/README.md). readKey must check the asset and key IDs against the stored result and use private key storage.
+Install the [optional peers](API.md) for the providers you import. For R2 configure the signing S3Client with region `auto` and the same account endpoint as the uploader. Supply auth, identify, canView, readKey and a trusted per-client guard through the [playback policy](../packages/auth/README.md). readKey must check the asset and key IDs against the stored result and use private key storage.
 
 POST `/session/<uuid>` returns an HttpOnly viewer cookie and `/<uuid>/master.m3u8`. Each request is authorized separately, including playlists, init files, fragments and key requests. Azure playback uses an identity-authenticated BlobServiceClient with delegation access. It signs just the requested blob read for up to 60 seconds, bounded by session expiry. The uploader's container SAS is separate. Never expose either credential in the player, Redis, logs or NEXT_PUBLIC variables.
 

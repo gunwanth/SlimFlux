@@ -1,3 +1,5 @@
+import { Readable } from "node:stream";
+import { open } from "node:fs/promises";
 import { readFile, realpath } from "node:fs/promises";
 import { join, relative, isAbsolute } from "node:path";
 import { privatePlayback, type PlaybackPolicy } from "./edge.js";
@@ -10,15 +12,17 @@ export function localPlayback(
     readKey?: PlaybackPolicy["readKey"];
   },
 ) {
-  async function read(asset: string, path: string) {
+  async function locate(asset: string, path: string) {
     const root = await realpath(output);
     const dir = join(root, asset);
     const file = await realpath(join(dir, path));
     const rel = relative(dir, file);
     if (isAbsolute(rel) || rel.startsWith("..") || rel !== path)
       throw Error("Invalid output path");
-    return readFile(file);
+    return file;
   }
+  const read = async (asset: string, path: string) =>
+    readFile(await locate(asset, path));
   return privatePlayback({
     ...policy,
     async readKey(asset, keyId, viewer) {
@@ -38,7 +42,7 @@ export function localPlayback(
         return undefined;
       }
     },
-    async readMedia(object, viewer) {
+    async readMedia(object, viewer, signal) {
       const name = object.slice(viewer.asset.length + 1);
       const type = name.endsWith(".m3u8")
         ? "application/vnd.apple.mpegurl"
@@ -46,13 +50,19 @@ export function localPlayback(
           ? "video/iso.segment"
           : "video/mp4";
       try {
-        const bytes = await read(
+        const file = await locate(
           viewer.asset,
           join(policy.layout === "direct" ? "" : "media", name),
         );
-        return new Response(new Uint8Array(bytes), {
-          headers: { "Content-Type": type },
-        });
+        const handle = await open(file, "r");
+        return new Response(
+          Readable.toWeb(
+            handle.createReadStream({ signal }),
+          ) as ReadableStream<Uint8Array>,
+          {
+            headers: { "Content-Type": type },
+          },
+        );
       } catch {
         return new Response(null, { status: 404 });
       }

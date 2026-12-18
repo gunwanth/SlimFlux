@@ -1,5 +1,5 @@
 import type { S3Client } from "@aws-sdk/client-s3";
-import { getSignedCookies } from "@aws-sdk/cloudfront-signer";
+import { createRequire } from "node:module";
 import type { OriginSigner, ViewerSigner } from "./index.js";
 import { isUuid } from "./index.js";
 export function s3Origin(client: S3Client, Bucket: string): OriginSigner {
@@ -25,6 +25,9 @@ export function cloudFront(
   const url = new URL(origin);
   if (url.protocol !== "https:" || url.origin !== origin)
     throw Error("Expected HTTPS origin without trailing slash");
+  // CloudFront signing is synchronous. S3-only callers never load this peer.
+  const { getSignedCookies }: typeof import("@aws-sdk/cloudfront-signer") =
+    createRequire(__filename)("@aws-sdk/cloudfront-signer");
   return {
     cookies(asset, expires) {
       if (!isUuid(asset) || !(expires.getTime() > Date.now()))

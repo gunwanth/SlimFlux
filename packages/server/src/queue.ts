@@ -13,7 +13,7 @@ export type VideoResult = {
     inputBytes: number;
     outputBytes: number;
     savedPercent: number;
-    crf: number;
+    crf: number | null;
     objects: number;
   };
   manifest: string;
@@ -94,11 +94,18 @@ export function createVideoWorker(
     connection,
     name = defaultName,
     concurrency = 1,
-  }: QueueConfig & { concurrency?: number },
+    stalledInterval = 30000,
+  }: QueueConfig & { concurrency?: number; stalledInterval?: number },
   process: Processor,
 ) {
   if (!Number.isSafeInteger(concurrency) || concurrency < 1)
     throw Error("Invalid worker concurrency");
+  if (
+    !Number.isSafeInteger(stalledInterval) ||
+    stalledInterval < 1000 ||
+    stalledInterval > 3600000
+  )
+    throw Error("Invalid stalled job check interval");
   const { Worker, UnrecoverableError } = bull();
   return new Worker<VideoTask, VideoResult, "transcode">(
     name,
@@ -134,6 +141,6 @@ export function createVideoWorker(
         keyId: result.keyId,
       };
     },
-    { connection, concurrency },
+    { connection, concurrency, stalledInterval },
   );
 }

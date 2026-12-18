@@ -1,137 +1,91 @@
-export interface Session {
-  manifest: string;
-  expiresAt: number;
-}
-export interface BufferSignal {
-  state: "startup" | "buffering" | "playing";
-  position: number;
-  bufferedSeconds: number;
-  waitMs: number;
-  droppedFrames?: number;
-}
-export interface PlayerOptions {
-  /** Exact additional HTTPS origins trusted for credentialed playlists and segments. */
-  allowedOrigins?: readonly string[];
-  refresh: () => Promise<Session>;
-  onError?: (error: unknown) => void;
-  onQuality?: (level: number) => void;
-  onBuffer?: (signal: BufferSignal) => void;
-  native?: boolean;
-}
+import type { Session, PlayerOptions, PlaybackEngine } from "./types.js";
+import { observeBuffer } from "./buffer.js";
+import { sessionPolicy } from "./session.js";
+export type {
+  Session,
+  BufferSignal,
+  PlayerOptions,
+  PlaybackAdapter,
+  PlaybackEngine,
+} from "./types.js";
 export async function mount(video: HTMLVideoElement, options: PlayerOptions) {
+  const buffer = options.bufferSeconds ?? 12;
+  if (!Number.isInteger(buffer) || buffer < 4 || buffer > 120)
+    throw Error("Invalid playback buffer");
   const first = await options.refresh();
-  const base =
-    video.ownerDocument?.baseURI ??
-    globalThis.location?.href ??
-    "https://localhost/";
-  const origin = globalThis.location?.origin ?? new URL(base).origin;
-  const allowed = new Set(options.allowedOrigins);
-  function validateUrl(value: string) {
-    if (typeof value !== "string" || !value.trim())
-      throw Error("Invalid media URL");
-    const url = new URL(value, base);
-    if (
-      url.username ||
-      url.password ||
-      (url.protocol !== "https:" &&
-        !(
-          url.protocol === "http:" &&
-          ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname)
-        )) ||
-      (url.origin !== origin &&
-        !(url.protocol === "https:" && allowed.has(url.origin)))
-    )
-      throw Error("Untrusted media URL");
-    return url.href;
-  }
-  const manifest = validateUrl(first.manifest);
-  function lifetime(session: Session) {
-    const remaining = session.expiresAt - Date.now();
-    if (
-      !Number.isSafeInteger(session.expiresAt) ||
-      remaining < 500 ||
-      validateUrl(session.manifest) !== manifest
-    )
-      throw Error("Expired or changed session");
-    return remaining;
-  }
-  lifetime(first);
+  const { manifest, lifetime, validateUrl } = sessionPolicy(
+    video,
+    options,
+    first,
+  );
   let timer: ReturnType<typeof setTimeout>,
     closed = false;
   let hls: import("hls.js").default | undefined;
+  let engine: PlaybackEngine | undefined;
   const fail = () => options.onError?.(video.error);
-  let started = false;
-  let since: number | undefined;
-  function emit(state: BufferSignal["state"], waitMs: number) {
-    if (!options.onBuffer || closed) return;
-    const position = video.currentTime;
-    const ranges = video.buffered;
-    let bufferedSeconds = 0;
-    for (let i = 0; i < ranges.length; i++) {
-      if (ranges.start(i) <= position && position <= ranges.end(i))
-        bufferedSeconds = ranges.end(i) - position;
-    }
-    options.onBuffer({
-      state,
-      position,
-      bufferedSeconds,
-      waitMs,
-      droppedFrames: video.getVideoPlaybackQuality?.().droppedVideoFrames,
-    });
-  }
-  function waiting() {
-    if (video.seeking || video.paused || since !== undefined) return;
-    since = performance.now();
-    emit(started ? "buffering" : "startup", 0);
-  }
-  function playing() {
-    if (started && since === undefined) return;
-    const elapsed = since === undefined ? 0 : performance.now() - since;
-    since = undefined;
-    started = true;
-    emit("playing", elapsed);
-  }
-  function reset() {
-    since = undefined;
-  }
-  video.addEventListener("waiting", waiting);
-  video.addEventListener("playing", playing);
-  video.addEventListener("pause", reset);
-  video.addEventListener("seeking", reset);
+  const stopObserving = observeBuffer(video, options);
   function destroy() {
     if (closed) return;
     closed = true;
     clearTimeout(timer);
+    video.ownerDocument?.removeEventListener?.("visibilitychange", wake);
     video.removeEventListener("error", fail);
-    video.removeEventListener("waiting", waiting);
-    video.removeEventListener("playing", playing);
-    video.removeEventListener("pause", reset);
-    video.removeEventListener("seeking", reset);
-    hls?.destroy();
-    video.removeAttribute("src");
-    video.load();
+    stopObserving();
+    try {
+      engine?.destroy();
+      hls?.destroy();
+    } finally {
+      video.removeAttribute("src");
+      video.load();
+    }
+  }
+  let due = Infinity;
+  function wake() {
+    if (video.ownerDocument?.visibilityState === "visible" && Date.now() >= due)
+      void renew();
+  }
+  async function renew() {
+    if (closed || due === Infinity) return;
+    due = Infinity;
+    clearTimeout(timer);
+    try {
+      const next = await options.refresh();
+      if (!closed) schedule(next);
+    } catch (e) {
+      if (!closed) {
+        destroy();
+        options.onError?.(e);
+      }
+    }
   }
   function schedule(session: Session) {
-    const remaining = lifetime(session);
-    timer = setTimeout(
-      async () => {
-        try {
-          const next = await options.refresh();
-          if (!closed) schedule(next);
-        } catch (e) {
-          if (!closed) {
-            destroy();
-            options.onError?.(e);
-          }
-        }
-      },
-      Math.min(2147483647, remaining * 0.75),
-    );
+    const delay = Math.min(2147483647, lifetime(session) * 0.75);
+    due = Date.now() + delay;
+    timer = setTimeout(renew, delay);
   }
   try {
     video.crossOrigin = "use-credentials";
     video.addEventListener("error", fail);
-    if (
+    if (options.adapter) {
+      engine = options.adapter({
+        video,
+        manifest,
+        bufferSeconds: buffer,
+        validateUrl,
+        onQuality(level) {
+          if (!closed) options.onQuality?.(level);
+        },
+        onError(error, status) {
+          if (closed) return;
+          if (status === 401 || status === 403 || status === 429) destroy();
+          options.onError?.(error);
+        },
+      });
+      if (closed) {
+        engine.destroy();
+        throw Error("Playback denied during adapter initialization");
+      }
+    } else if (
       (options.native ?? !globalThis.MediaSource) &&
       video.canPlayType("application/vnd.apple.mpegurl")
     )
@@ -147,6 +101,8 @@ export async function mount(video: HTMLVideoElement, options: PlayerOptions) {
         video.src = manifest;
       } else {
         hls = new Hls({
+          maxBufferLength: buffer,
+          maxMaxBufferLength: buffer,
           xhrSetup(xhr, url) {
             validateUrl(url);
             xhr.withCredentials = true;
@@ -169,18 +125,21 @@ export async function mount(video: HTMLVideoElement, options: PlayerOptions) {
       }
     }
     schedule(first);
+    video.ownerDocument?.addEventListener?.("visibilitychange", wake);
     return {
       destroy,
-      levels: () => hls?.levels.map((l) => l.height) ?? [],
+      levels: () => engine?.levels() ?? hls?.levels.map((l) => l.height) ?? [],
       quality(level: number) {
         if (
-          !hls ||
+          closed ||
+          (!engine && !hls) ||
           !Number.isInteger(level) ||
           level < -1 ||
-          level >= hls.levels.length
+          level >= (engine ? engine.levels().length : hls!.levels.length)
         )
           throw Error("Unavailable quality");
-        hls.currentLevel = level;
+        if (engine) engine.quality(level);
+        else hls!.currentLevel = level;
       },
     };
   } catch (e) {

@@ -18,12 +18,13 @@ const ff = (args) =>
     ["-nostdin", "-hide_banner", "-threads", "2", ...args],
     { windowsHide: true },
   );
+const matrix = process.argv.includes("--matrix");
 const report = { runs: [] };
 let app, browser;
 async function save() {
   await mkdir("results", { recursive: true });
   await writeFile(
-    "results/congestion.json",
+    matrix ? "results/buffers.json" : "results/congestion.json",
     JSON.stringify(report, null, 2) + "\n",
   );
 }
@@ -56,9 +57,12 @@ function instrument() {
   };
   const send = XMLHttpRequest.prototype.send,
     open = XMLHttpRequest.prototype.open;
+  let requestId = 0;
   XMLHttpRequest.prototype.open = function (method, url, ...other) {
     const m = String(url).match(/\/(\d+)\/seg(\d+)\.m4s/);
-    this.trace = m ? { level: +m[1], segment: +m[2] } : null;
+    this.trace = m
+      ? { level: +m[1], segment: +m[2], requestId: ++requestId }
+      : null;
     return open.call(this, method, url, ...other);
   };
   XMLHttpRequest.prototype.send = function (...args) {
@@ -118,11 +122,18 @@ function summarize(log) {
     }
   }
   function change(at, dir) {
+    const requested = new Set();
+    for (const event of log) {
+      if (event.ms >= at.ms && event.event === "request")
+        requested.add(event.requestId);
+    }
     const delay = (event) => {
       const e = log.find(
         (e) =>
           e.ms >= at.ms &&
+          (dir > 0 || e.ms <= restore.ms) &&
           e.event === event &&
+          (event !== "load" || requested.has(e.requestId)) &&
           (event === "frame" ? e.height - at.height : e.level - at.height) *
             dir >
             0,
@@ -158,7 +169,7 @@ function summarize(log) {
   };
 }
 
-async function trial(kbps) {
+async function trial(kbps, bufferSeconds) {
   const page = await browser.newPage();
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Network.enable");
@@ -169,7 +180,22 @@ async function trial(kbps) {
       downloadThroughput: speed * 125,
       uploadThroughput: -1,
     });
-  const row = { kbps: [10000, kbps, 10000], errors: [] };
+  if (matrix)
+    await page.route("**/*", async (route) => {
+      if (route.request().resourceType() !== "document")
+        return route.continue();
+      const response = await route.fetch();
+      const body = await response.text();
+      assert(body.includes("mount(video, {"));
+      await route.fulfill({
+        response,
+        body: body.replace(
+          "mount(video, {",
+          "mount(video, {bufferSeconds:" + bufferSeconds + ",",
+        ),
+      });
+    });
+  const row = { bufferSeconds, kbps: [10000, kbps, 10000], errors: [] };
   report.runs.push(row);
   page.on("pageerror", (e) => row.errors.push(e.message));
   page.on("response", (r) => {
@@ -308,13 +334,15 @@ try {
     "-f",
     "lavfi",
     "-i",
-    "testsrc2=size=1920x1080:rate=30",
+    matrix
+      ? "testsrc2=size=1280x720:rate=30"
+      : "testsrc2=size=1920x1080:rate=30",
     "-f",
     "lavfi",
     "-i",
     "sine=frequency=440",
     "-t",
-    "56",
+    matrix ? "44" : "56",
     "-c:v",
     "libx264",
     "-threads",
@@ -330,7 +358,16 @@ try {
   app = await demo(file);
   browser = await chromium.launch({ channel: "chrome", headless: true });
   report.chrome = browser.version();
-  for (const speed of [700, 300]) await trial(speed);
+  for (const buffer of matrix ? [4, 12] : [undefined]) {
+    for (const speed of [700, 300]) {
+      try {
+        await trial(speed, buffer);
+      } catch (e) {
+        report.runs.at(-1).errors.push(e.message);
+        await save();
+      }
+    }
+  }
   await browser.close();
   browser = null;
   await inspect();
@@ -340,7 +377,7 @@ try {
   );
   assert.ok(
     report.runs.every(
-      (t) => t.auto && !t.errors.length && t.summary.down.display,
+      (t) => t.auto && !t.errors.length && t.summary?.down.display,
     ),
   );
 } finally {

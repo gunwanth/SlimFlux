@@ -1,5 +1,5 @@
 import type { ContainerClient } from "@azure/storage-blob";
-import { open } from "node:fs/promises";
+import { open, stat, readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import type { Storage } from "./index.js";
 // Adapted from Thinkova backend/recordings/azure-blocks.ts.
@@ -7,6 +7,16 @@ export function azure(container: ContainerClient): Storage {
   return {
     async put(name, file, type, abortSignal) {
       const client = container.getBlockBlobClient(name);
+      if ((await stat(file)).size <= 2 * 1024 ** 2) {
+        const bytes = await readFile(file, { signal: abortSignal });
+        await client.upload(bytes, bytes.length, {
+          abortSignal,
+          conditions: { ifNoneMatch: "*" },
+          blobHTTPHeaders: { blobContentType: type },
+          transactionalContentMD5: createHash("md5").update(bytes).digest(),
+        });
+        return;
+      }
       const confirmed = new Map<string, number>();
       try {
         const list = await client.getBlockList("uncommitted", { abortSignal });

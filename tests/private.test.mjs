@@ -340,5 +340,47 @@ test("Azure SDK signs exact private HLS blobs after authorization and keeps SAS 
     (await handle(req("/keys/" + asset + "/" + keyId, cookie))).status,
     403,
   );
+  assert.equal(grants, 1);
   assert.equal(origins.length, 4);
+});
+
+test("parallel assets retain independent cookies and forward cancellation", async () => {
+  const { policy, asset } = fixture(),
+    second = assetId();
+  let signal;
+  const handle = signedPlayback(
+    { sign: async () => "https://storage.example/private" },
+    { ...policy, canView: async () => true },
+    async (_, opts) => {
+      signal = opts.signal;
+      return new Response("ok");
+    },
+  );
+  const tokens = await Promise.all(
+    [asset, second].map(
+      async (id) =>
+        (await handle(login(id))).headers.get("set-cookie").split(";")[0],
+    ),
+  );
+  const cookies = tokens.join("; ");
+  for (const id of [asset, second]) {
+    const ctrl = new AbortController();
+    const r = await handle(
+      new Request(req("/" + id + "/master.m3u8", cookies), {
+        signal: ctrl.signal,
+      }),
+    );
+    assert.equal(r.status, 200);
+    assert.equal(signal.aborted, false);
+    ctrl.abort();
+    assert.equal(signal.aborted, true);
+  }
+  assert.equal(
+    (
+      await handle(
+        req("/" + asset + "/master.m3u8", cookies + "; " + tokens[0]),
+      )
+    ).status,
+    403,
+  );
 });

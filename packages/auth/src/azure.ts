@@ -1,10 +1,27 @@
 import type { BlobServiceClient } from "@azure/storage-blob";
 import type { OriginSigner } from "./index.js";
-import { signedPlayback, type PlaybackPolicy } from "./edge.js";
+import { signedPlayback, type SignedPolicy } from "./edge.js";
 export function azureOrigin(
   service: BlobServiceClient,
   containerName: string,
 ): OriginSigner {
+  type Key = Awaited<ReturnType<BlobServiceClient["getUserDelegationKey"]>>;
+  let cached: Key | undefined, pending: Promise<Key> | undefined;
+  async function delegation(start: Date, end: Date) {
+    if (
+      cached &&
+      cached.signedExpiresOn.getTime() > end.getTime() + 30000 &&
+      cached.signedStartsOn <= start
+    )
+      return cached;
+    pending ??= service
+      .getUserDelegationKey(start, new Date(Date.now() + 2 * 3600000))
+      .then((key) => (cached = key))
+      .finally(() => {
+        pending = undefined;
+      });
+    return pending;
+  }
   return {
     async sign(blobName, ttl) {
       if (!Number.isInteger(ttl) || ttl < 1 || ttl > 3600)
@@ -16,7 +33,7 @@ export function azureOrigin(
       } = await import("@azure/storage-blob");
       const startsOn = new Date(Date.now() - 300000),
         expiresOn = new Date(Date.now() + ttl * 1000);
-      const key = await service.getUserDelegationKey(startsOn, expiresOn);
+      const key = await delegation(startsOn, expiresOn);
       const sas = generateBlobSASQueryParameters(
         {
           containerName,
@@ -51,7 +68,7 @@ export function azureOrigin(
 export function azurePlayback(
   service: BlobServiceClient,
   container: string,
-  policy: Omit<PlaybackPolicy, "readMedia">,
+  policy: SignedPolicy,
   transport: typeof fetch = fetch,
 ) {
   return signedPlayback(azureOrigin(service, container), policy, transport);

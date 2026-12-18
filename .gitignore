@@ -21,3 +21,6 @@ coverage/
 *.pem
 .DS_Store
 Thumbs.db
+
+/output/
+/tmp/

@@ -13,7 +13,7 @@ import {
 } from "@slimflux/video-server";
 import { sessions } from "@slimflux/video-auth";
 import { privatePlayback, rateLimit } from "@slimflux/video-auth/edge";
-export async function demo(input, ttl = 900) {
+export async function demo(input, ttl = 900, media) {
   const tools = await doctor();
   console.log(tools);
   const dir = await mkdtemp(join(tmpdir(), "vod demo "));
@@ -51,7 +51,7 @@ export async function demo(input, ttl = 900) {
     }
     const result = await processVideo({
       input,
-      storage: local(dir),
+      storage: media?.storage ?? local(dir),
       encryption: {
         uri: (a, k) => "/keys/" + a + "/" + k,
         async save(a, k, key) {
@@ -82,6 +82,7 @@ export async function demo(input, ttl = 900) {
         return id === assetId && k === keyId ? secret : undefined;
       },
       async readMedia(object) {
+        if (media) return media.readMedia(object);
         return new Response(await readFile(join(dir, object)), {
           headers: { "Content-Type": contentType(object) },
         });
