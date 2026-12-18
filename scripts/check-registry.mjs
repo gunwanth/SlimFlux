@@ -24,7 +24,9 @@ try {
     403,
   );
   for (const name of Object.keys(index.packages)) {
-    const data = await (await fetch(url + name.replace("/", "%2f"))).json();
+    const data = await (
+      await fetch(url + "@" + encodeURIComponent(name.slice(1)))
+    ).json();
     assert.deepEqual(data["dist-tags"], { alpha: index.version });
   }
   const cli = process.env.npm_execpath;
