@@ -1,13 +1,19 @@
 # @slimflux/video-server
 
-Encode a file or raw stream as adaptive HLS. Run the Node worker with private writable storage.
+**0.1.0-alpha.2** · Encode a file or raw stream as adaptive HLS. Run the Node worker with private writable storage.
 
 [Inputs](#choose-an-input) · [Encoding](#encoding-and-limits) · [Storage](#storage-adapters) · [Encryption](#encrypt-private-video) · [Queue](#background-jobs)
+
+## Recovery and encoding options
+
+Run `await recoverUploads(root, { exclusiveStartup: true })` once before accepting writers on a private resumable directory. `scheduleCleanup(root, 60000, 86400000, console.error)` skips busy locks and returns a stop function. Use `requireAtomic: true` for transactional adapters. Jobs accept `preset` (`quality`, `balanced`, `compact`), `hardwareAcceleration: "auto"`, `resources.threads`, `resources.maxBatchPixels` and `onProgress`.
+
+The memory budget below is a scheduling estimate shared within the Node process. Keep it consistent across jobs. The default 100 GiB limit is a policy ceiling. Full-size physical recovery remains unverified. Install the provider peers in the adapter table before importing the Azure or queue subpaths.
 
 ## Install and encode
 
 ```sh
-npm install --include=optional @slimflux/video-server@alpha
+npm install --include=optional @slimflux/video-server
 ```
 
 **Node.js 22+** with child processes, ESM, CommonJS and TypeScript declarations. Keep native packages external to bundlers. Use a Node runtime for Next.js workers.
@@ -20,7 +26,13 @@ import { doctor, local, processVideo } from '@slimflux/video-server'
 const input = process.argv[2]
 if (!input) throw new Error('Pass a video file path')
 await doctor()
-const result = await processVideo({ input, storage: local('./private') })
+const result = await processVideo({
+  input,
+  storage: local('./private'),
+  requireAtomic: true,
+  resources: { threads: 2, memoryBudgetMiB: 768 },
+  onProgress: ({ stage, percent }) => console.log(stage, percent)
+})
 
 console.log(result.assetId, result.manifest)
 console.table(result.levels)
@@ -87,7 +99,7 @@ Targets are 240p, 360p, 480p, 720p and 1080p, capped by the source and 1920×108
 | `limits.maxBytes` | 100 GiB | Source limit. Also configure proxy limits, staging space and output capacity. |
 | `limits.maxSeconds` / `limits.maxPixels` | 21,600 / 35,389,440 | Maximum duration and pixels per input frame |
 | `encoder` / `crf` | `libx264` / 24 | CRF 18–32. Lower values favor quality. For Intel Quick Sync select `h264_qsv` and omit `crf`. |
-| `batchSize` | 1 | 1–5 renditions per decode. Larger batches may need more memory. |
+| `batchSize` | auto | 1–5 renditions per decode. CPU and estimated memory guide automatic batching. Set `resources.memoryBudgetMiB` consistently across jobs in a process. |
 | `uploadConcurrency` | 1 | 1–8 concurrent uploads |
 | `stagingRoot` | OS temp directory | Use an existing writable private directory. Reserve extra free bytes with `diskHeadroom` for uploads. |
 

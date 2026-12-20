@@ -2,7 +2,7 @@
 
 **Private adaptive video for TypeScript and JavaScript applications**
 
-[![SDK version](https://img.shields.io/badge/SDK-0.1.0--alpha.1-087f6a)](packages/server/package.json)
+[![SDK version](https://img.shields.io/badge/SDK-0.1.0--alpha.2-087f6a)](packages/server/package.json)
 [![Node.js](https://img.shields.io/badge/Node.js-22%2B-417E38)](#compatibility)
 [![Modules](https://img.shields.io/badge/modules-ESM%20%2B%20CommonJS-3178C6)](#imports)
 [![License](https://img.shields.io/badge/license-MIT-364152)](LICENSE)
@@ -15,14 +15,14 @@ Encode a private video once, authorize each viewer through your application, and
 
 ## Installation
 
-This checkout targets `0.1.0-alpha.1`. Install the current alpha from npm in the application that uses each package. Choose the matching row below for examples and optional dependencies.
+SlimFlux `0.1.0-alpha.2` is a prerelease. Use the commands below for the default release or append `@0.1.0-alpha.2` to pin the SDK version. See the [release notes](docs/ALPHA-2.md) and [error and retry guide](docs/STATE-FLOWS.md).
 
 ```sh
 # Backend
-npm install --include=optional @slimflux/video-server@alpha @slimflux/video-auth@alpha
+npm install --include=optional @slimflux/video-server @slimflux/video-auth
 
 # Browser
-npm install @slimflux/video-playback@alpha hls.js@^1.7.5
+npm install @slimflux/video-playback hls.js@^1.7.5
 ```
 
 | Package | Install it in | Responsibility |
@@ -49,22 +49,22 @@ The commands below assume `SlimFlux/` and your application are sibling directori
 
 ```sh
 # npm
-npm install ../SlimFlux/slimflux-video-server-0.1.0-alpha.1.tgz ../SlimFlux/slimflux-video-auth-0.1.0-alpha.1.tgz
+npm install ../SlimFlux/slimflux-video-server-0.1.0-alpha.2.tgz ../SlimFlux/slimflux-video-auth-0.1.0-alpha.2.tgz
 
 # pnpm
-pnpm add file:../SlimFlux/slimflux-video-server-0.1.0-alpha.1.tgz file:../SlimFlux/slimflux-video-auth-0.1.0-alpha.1.tgz
+pnpm add file:../SlimFlux/slimflux-video-server-0.1.0-alpha.2.tgz file:../SlimFlux/slimflux-video-auth-0.1.0-alpha.2.tgz
 
 # Yarn
-yarn add file:../SlimFlux/slimflux-video-server-0.1.0-alpha.1.tgz file:../SlimFlux/slimflux-video-auth-0.1.0-alpha.1.tgz
+yarn add file:../SlimFlux/slimflux-video-server-0.1.0-alpha.2.tgz file:../SlimFlux/slimflux-video-auth-0.1.0-alpha.2.tgz
 
 # Bun
-bun add file:../SlimFlux/slimflux-video-server-0.1.0-alpha.1.tgz file:../SlimFlux/slimflux-video-auth-0.1.0-alpha.1.tgz
+bun add file:../SlimFlux/slimflux-video-server-0.1.0-alpha.2.tgz file:../SlimFlux/slimflux-video-auth-0.1.0-alpha.2.tgz
 ```
 
 For browser playback, install the player and its optional Media Source peer. Native HLS is available on supported browsers. A frontend consuming an existing playback API needs no FFmpeg binaries.
 
 ```sh
-npm install ../SlimFlux/slimflux-video-playback-0.1.0-alpha.1.tgz hls.js@^1.7.5
+npm install ../SlimFlux/slimflux-video-playback-0.1.0-alpha.2.tgz hls.js@^1.7.5
 ```
 
 ## Imports

@@ -7,6 +7,7 @@ export function renditionArgs(
   levels: ReturnType<typeof ladder>,
   crf: number,
   encoder = "libx264",
+  threads = 2,
 ) {
   const audio = meta.audioTracks[0];
   const language = audio?.language;
@@ -22,7 +23,7 @@ export function renditionArgs(
     "-f",
     meta.format.split(",")[0],
     "-threads",
-    "2",
+    String(threads),
     "-i",
     resolve(input),
     ...levels.flatMap(({ height: h, width: w, kbps: b }) => [
@@ -45,7 +46,7 @@ export function renditionArgs(
       "-pix_fmt",
       encoder === "libx264" ? "yuv420p" : "nv12",
       "-threads",
-      "2",
+      String(threads),
       "-preset",
       "veryfast",
       ...(encoder === "libx264"

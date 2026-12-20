@@ -1,10 +1,37 @@
 import type { BufferSignal, PlayerOptions } from "./types.js";
-export function observeBuffer(video: HTMLVideoElement, options: PlayerOptions) {
+export function observeBuffer(
+  video: HTMLVideoElement,
+  options: PlayerOptions,
+  start: number,
+  level: () => number | undefined,
+) {
   let closed = false;
   let started = false;
   let since: number | undefined;
+  let firstPlay: number | undefined,
+    stalls = 0,
+    active = 0,
+    playingAt: number | undefined;
+  function metrics(state: BufferSignal["state"], waitMs: number) {
+    const t = performance.now();
+    if (playingAt !== undefined) active += t - playingAt;
+    playingAt = undefined;
+    if (state === "playing") {
+      if (firstPlay === undefined) firstPlay = t;
+      else stalls += waitMs;
+      playingAt = t;
+    }
+    options.onMetrics?.({
+      startupMs: firstPlay === undefined ? undefined : firstPlay - start,
+      droppedFrames: video.getVideoPlaybackQuality?.().droppedVideoFrames,
+      rebufferRatio: stalls / Math.max(1, active + stalls),
+      level: level(),
+    });
+  }
   function emit(state: BufferSignal["state"], waitMs: number) {
-    if (!options.onBuffer || closed) return;
+    if (closed) return;
+    if (options.onMetrics) metrics(state, waitMs);
+    if (!options.onBuffer) return;
     const position = video.currentTime;
     const ranges = video.buffered;
     let bufferedSeconds = 0;
@@ -33,6 +60,9 @@ export function observeBuffer(video: HTMLVideoElement, options: PlayerOptions) {
     emit("playing", elapsed);
   }
   function reset() {
+    if (playingAt !== undefined) active += performance.now() - playingAt;
+    playingAt = undefined;
+    started = false;
     since = undefined;
   }
   video.addEventListener("waiting", waiting);

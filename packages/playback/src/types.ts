@@ -23,7 +23,18 @@ export type PlaybackAdapter = (context: {
   onQuality: (level: number) => void;
   onError: (error: unknown, status?: number) => void;
 }) => PlaybackEngine;
+export interface PlaybackMetrics {
+  startupMs?: number;
+  droppedFrames?: number;
+  rebufferRatio: number;
+  level?: number;
+}
 export interface PlayerOptions {
+  signal?: AbortSignal;
+  abr?: { strategy?: "balanced" | "conservative"; maxHeight?: number };
+  retry?: { attempts: number; backoff?: "exponential" | "linear" };
+  onMetrics?: (metrics: PlaybackMetrics) => void;
+
   adapter?: PlaybackAdapter;
   /** Exact additional HTTPS origins trusted for credentialed playlists and segments. */
   allowedOrigins?: readonly string[];

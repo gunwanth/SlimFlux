@@ -104,7 +104,7 @@ try {
       log = (log + d).slice(-2000);
     });
   for (let i = 0; !log.includes("successfully listens"); i++) {
-    if (child.exitCode !== null || i > 200)
+    if (child.exitCode !== null || i > 900)
       throw Error("Emulator startup failed " + log.slice(-220));
     await wait(100);
   }

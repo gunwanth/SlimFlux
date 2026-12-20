@@ -119,7 +119,9 @@ try {
           },
         },
       }),
-      /injected storage failure/,
+      (e) =>
+        e.code === "STORAGE_WRITE_FAILED" &&
+        e.cause.message === "injected storage failure",
     );
     assert.deepEqual(await readdir(root), []);
     return { orphanDirectories: 0 };

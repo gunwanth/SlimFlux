@@ -1,3 +1,4 @@
+import { fail } from "../pipeline/runtime.js";
 export interface Tools {
   limits?: { maxBytes?: number; maxSeconds?: number; maxPixels?: number };
   ffmpeg?: string;
@@ -16,6 +17,6 @@ export function limits(o: Tools) {
       (n) => Number.isSafeInteger(n) && n > 0,
     )
   )
-    throw Error("Invalid media limits");
+    throw fail("INVALID_MEDIA_LIMITS", "Invalid media limits");
   return { maxBytes, maxSeconds, maxPixels };
 }

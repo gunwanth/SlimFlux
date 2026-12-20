@@ -1,4 +1,5 @@
 import type { limits } from "./limits.js";
+import { fail } from "../pipeline/runtime.js";
 export interface StreamInfo {
   index: number;
   codec: string | undefined;
@@ -81,9 +82,9 @@ export function parseMetadata(
     duration <= 0 ||
     !(v.width >= 2 && v.height >= 2)
   )
-    throw Error("Invalid video or duration");
+    throw fail("INVALID_MEDIA", "Invalid video or duration");
   if (duration > maxSeconds || v.width * v.height > maxPixels)
-    throw Error("Input exceeds duration or pixel limit");
+    throw fail("MEDIA_LIMIT_EXCEEDED", "Input exceeds duration or pixel limit");
   const rotate = v.side_data_list?.some(
     (s) => Math.abs(s.rotation ?? 0) === 90,
   );

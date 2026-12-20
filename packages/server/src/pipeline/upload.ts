@@ -22,7 +22,10 @@ export async function stageUpload<T>(
     length !== undefined &&
     (!Number.isSafeInteger(length) || length <= 0 || length > maxBytes)
   )
-    throw Error("Invalid upload length or input exceeds byte limit");
+    throw Object.assign(
+      Error("Invalid upload length or input exceeds byte limit"),
+      { code: "UPLOAD_LIMIT_EXCEEDED", retryable: false },
+    );
   o.signal?.throwIfAborted();
   const root = o.stagingRoot ?? tmpdir();
   const release = await reserve(root, length ?? 0, o.diskHeadroom ?? 0);
@@ -39,10 +42,16 @@ export async function stageUpload<T>(
           async function* (source) {
             for await (const chunk of source) {
               if (!(chunk instanceof Uint8Array))
-                throw Error("Expected binary video data");
+                throw Object.assign(Error("Expected binary video data"), {
+                  code: "UPLOAD_INVALID",
+                  retryable: false,
+                });
               count += chunk.byteLength;
               if (count > maxBytes || (length !== undefined && count > length))
-                throw Error("Input exceeds byte limit or declared length");
+                throw Object.assign(
+                  Error("Input exceeds byte limit or declared length"),
+                  { code: "UPLOAD_LIMIT_EXCEEDED", retryable: false },
+                );
               if (length === undefined && count > available) {
                 const size = Math.min(
                   maxBytes - available,
@@ -63,7 +72,10 @@ export async function stageUpload<T>(
         releaseWindow?.();
       }
       if (!count || (length !== undefined && count !== length))
-        throw Error("Incomplete upload");
+        throw Object.assign(Error("Incomplete upload"), {
+          code: "UPLOAD_INVALID",
+          retryable: false,
+        });
       return await processVideo({ ...o, assetId: asset, input });
     } finally {
       await rm(dir, { recursive: true, force: true });

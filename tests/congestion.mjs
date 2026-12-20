@@ -19,12 +19,17 @@ const ff = (args) =>
     { windowsHide: true },
   );
 const matrix = process.argv.includes("--matrix");
-const report = { runs: [] };
+const policy = process.argv.includes("--policy");
+const report = { policy, runs: [] };
 let app, browser;
 async function save() {
   await mkdir("results", { recursive: true });
   await writeFile(
-    matrix ? "results/buffers.json" : "results/congestion.json",
+    policy
+      ? "results/congestion-policy.json"
+      : matrix
+        ? "results/buffers.json"
+        : "results/congestion.json",
     JSON.stringify(report, null, 2) + "\n",
   );
 }
@@ -155,6 +160,11 @@ function summarize(log) {
   }
   return {
     down: change(drop, -1),
+    twoSegments: {
+      budgetMs: 8000,
+      requested: (change(drop, -1).request?.delayMs ?? Infinity) <= 8000,
+      displayed: (change(drop, -1).display?.delayMs ?? Infinity) <= 8000,
+    },
     up: change(restore, 1),
     stalls,
     rebufferMs: stalls.reduce((sum, x) => sum + x.durationMs, 0),
@@ -180,7 +190,7 @@ async function trial(kbps, bufferSeconds) {
       downloadThroughput: speed * 125,
       uploadThroughput: -1,
     });
-  if (matrix)
+  if (matrix || policy)
     await page.route("**/*", async (route) => {
       if (route.request().resourceType() !== "document")
         return route.continue();
@@ -191,7 +201,12 @@ async function trial(kbps, bufferSeconds) {
         response,
         body: body.replace(
           "mount(video, {",
-          "mount(video, {bufferSeconds:" + bufferSeconds + ",",
+          "mount(video, {bufferSeconds:" +
+            (bufferSeconds ?? 12) +
+            "," +
+            (policy
+              ? 'abr:{strategy:"conservative",maxHeight:1080},retry:{attempts:3,backoff:"exponential"},'
+              : " "),
         ),
       });
     });
@@ -371,6 +386,11 @@ try {
   await browser.close();
   browser = null;
   await inspect();
+  if (process.argv.includes("--require-two-segments"))
+    assert(
+      report.runs.every((r) => r.summary?.twoSegments.displayed),
+      "Visible ABR downgrade exceeded two 4s segments",
+    );
   assert.ok(
     report.media.sourceFrames > 0 &&
       report.media.levels.every((l) => l.frames === report.media.sourceFrames),

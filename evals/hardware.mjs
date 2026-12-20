@@ -1,5 +1,5 @@
 import { local, processVideo, mediaTools } from "@slimflux/video-server";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtemp, rm, readFile, writeFile, mkdir } from "node:fs/promises";
 import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
@@ -63,7 +63,29 @@ try {
       for (const i of [0, 120, 240]) assert.equal(frames[i].key_frame, 1);
       tracks.push({ height, frames: frames.length, seconds });
     }
-    const row = { encoder, ms, tracks, ...result.compression };
+    // Compare the full-size decoded output to the same source, frame for frame.
+    const quality = spawnSync(
+      ffmpeg,
+      [
+        "-nostdin",
+        "-v",
+        "info",
+        "-i",
+        join(dir, result.assetId, "720", "index.m3u8"),
+        "-i",
+        input,
+        "-lavfi",
+        "[0:v]setpts=PTS-STARTPTS[a];[1:v]setpts=PTS-STARTPTS[b];[a][b]ssim",
+        "-f",
+        "null",
+        "-",
+      ],
+      { stdio: ["ignore", "ignore", "pipe"] },
+    );
+    const ssim = Number(/All:([0-9.]+)/.exec(quality.stderr.toString())?.[1]);
+    assert.equal(quality.status, 0);
+    assert(ssim > 0 && ssim <= 1);
+    const row = { ssim, encoder, ms, tracks, ...result.compression };
     console.log(row);
     report.push(row);
   }
