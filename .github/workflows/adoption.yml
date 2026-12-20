@@ -42,6 +42,21 @@ jobs:
           if [[ -n "$GH_TOKEN" ]] && gh api repos/gunwanth/SlimFlux/traffic/clones > "$RUNNER_TEMP/clones.json"; then
             cp "$RUNNER_TEMP/clones.json" results/clones.json
           fi
+      - name: Search public package manifests
+        if: steps.window.outputs.active == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SEARCH_FALLBACK: ${{ secrets.SLIMFLUX_TRAFFIC_TOKEN }}
+        run: |
+          mkdir -p results
+          query='search/code?q=slimflux+filename%3Apackage.json+is%3Apublic&per_page=100&page=1'
+          for credential in "$GH_TOKEN" "$SEARCH_FALLBACK"; do
+            if [[ -n "$credential" ]] && GH_TOKEN="$credential" gh api "$query" > "$RUNNER_TEMP/search.json" &&
+              jq -e '.incomplete_results == false' "$RUNNER_TEMP/search.json" >/dev/null; then
+              cp "$RUNNER_TEMP/search.json" results/manifest-search.json
+              break
+            fi
+          done
       - name: Collect public package and repository metrics
         if: steps.window.outputs.active == 'true'
         env:
