@@ -144,22 +144,69 @@ function scan(logs) {
     warnings.add("Actions run inventory unavailable.");
   }
 }
-function dependents(name, cache) {
-  const result = new Set();
+export async function searchPage(
+  path,
+  request = api,
+  wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+) {
+  for (let i = 0; i < 3; i++) {
+    try {
+      const data = request(path);
+      const page = Number(new URLSearchParams(path.split("?")[1]).get("page"));
+      if (
+        data.incomplete_results === false &&
+        Array.isArray(data.items) &&
+        data.items.length ===
+          Math.min(100, Math.max(0, count(data.total_count) - (page - 1) * 100))
+      )
+        return data;
+      console.warn("Partial code search response");
+    } catch (error) {
+      const status = String(error.stderr ?? "").match(/HTTP [0-9]{3}/)?.[0];
+      console.warn(
+        "Public manifest search failed",
+        status ?? "invalid or unavailable response",
+      );
+    }
+    if (i < 2) await wait(i === 0 ? 8000 : 65000);
+  }
+  throw Error("Manifest search exhausted retries");
+}
+export function rollingTraffic(traffic) {
+  assert(Array.isArray(traffic.clones) && traffic.clones.length);
+  return {
+    first: iso(traffic.clones[0].timestamp),
+    last: iso(traffic.clones.at(-1).timestamp),
+    clones: count(traffic.count),
+    uniqueCloners: count(traffic.uniques),
+  };
+}
+export async function dependents(request = api) {
+  const result = Object.fromEntries(
+    names.map((name) => [name, { repositories: [], complete: true }]),
+  );
+  const cache = new Map();
   let complete = true;
   try {
     for (let page = 1; page <= 10; page++) {
-      const q = encodeURIComponent(
-        '"' + name + '" filename:package.json is:public',
-      );
-      const data = api("search/code?q=" + q + "&per_page=100&page=" + page);
-      if (data.incomplete_results || data.total_count > 1000) complete = false;
+      const path =
+        "search/code?q=slimflux+filename%3Apackage.json+is%3Apublic&per_page=100&page=" +
+        page;
+      let initial =
+        page === 1 &&
+        request === api &&
+        existsSync("results/manifest-search.json");
+      const data = await searchPage(path, (p) => {
+        if (!initial) return request(p);
+        initial = false;
+        return JSON.parse(readFileSync("results/manifest-search.json", "utf8"));
+      });
+      if (data.total_count > 1000) complete = false;
       for (const hit of data.items) {
         const owner = hit.repository.full_name;
         if (
           hit.repository.private ||
-          owner.toLowerCase() === repo.toLowerCase() ||
-          result.has(owner)
+          owner.toLowerCase() === repo.toLowerCase()
         )
           continue;
         if (
@@ -171,16 +218,21 @@ function dependents(name, cache) {
         }
         try {
           if (!cache.has(hit.sha)) {
-            const blob = api("repos/" + owner + "/git/blobs/" + hit.sha);
+            const blob = request("repos/" + owner + "/git/blobs/" + hit.sha);
             assert(blob.encoding === "base64" && blob.size < 1000000);
             cache.set(
               hit.sha,
               JSON.parse(Buffer.from(blob.content, "base64").toString("utf8")),
             );
           }
-          if (declares(cache.get(hit.sha), name)) result.add(owner);
+          for (const name of names) {
+            const list = result[name].repositories;
+            if (declares(cache.get(hit.sha), name) && !list.includes(owner))
+              list.push(owner);
+          }
         } catch {
           complete = false;
+          console.warn("Public manifest could not be verified");
         }
       }
       if (page * 100 >= data.total_count) break;
@@ -188,8 +240,15 @@ function dependents(name, cache) {
   } catch {
     complete = false;
   }
-  if (!complete) warnings.add("Incomplete public manifest search for " + name);
-  return { repositories: [...result].sort(), complete };
+  for (const entry of Object.values(result)) {
+    entry.repositories.sort();
+    entry.complete = complete;
+  }
+  if (!complete)
+    warnings.add(
+      "Public manifest coverage incomplete. Inspect the search logs.",
+    );
+  return result;
 }
 export function dailyRows(history, end) {
   const events = Object.values(history.logs).flat().filter(Boolean);
@@ -229,7 +288,7 @@ async function track() {
     dependents: {},
   };
   h.snapshots[today] = snapshot;
-  const cache = new Map();
+  snapshot.dependents = await dependents();
   for (const name of names) {
     if (end >= start)
       try {
@@ -252,11 +311,11 @@ async function track() {
       } catch {
         warnings.add("Missing npm response for " + name);
       }
-    snapshot.dependents[name] = dependents(name, cache);
   }
   scan(h.logs);
   if (existsSync("results/clones.json")) {
     const traffic = JSON.parse(readFileSync("results/clones.json", "utf8"));
+    snapshot.traffic = rollingTraffic(traffic);
     for (const item of traffic.clones) {
       const date = iso(item.timestamp);
       if (date >= start && date <= end)
@@ -272,14 +331,28 @@ async function track() {
     "",
     "Window " + start + " through " + last + ". Completed npm days only.",
     "",
+    snapshot.traffic
+      ? "GitHub traffic from " +
+        snapshot.traffic.first +
+        " through " +
+        snapshot.traffic.last +
+        " UTC | **" +
+        snapshot.traffic.clones +
+        " clones** | **" +
+        snapshot.traffic.uniqueCloners +
+        " unique cloners**"
+      : "Rolling traffic unavailable.",
+    "",
     "Repository stars **" +
       snapshot.stars +
       "** and forks **" +
       snapshot.forks +
-      "**. Recorded clones **" +
+      "**. Campaign clones **" +
       (Object.keys(h.clones).length
         ? Object.values(h.clones).reduce((s, v) => s + v.count, 0)
-        : "unavailable") +
+        : snapshot.traffic
+          ? "pending"
+          : "unavailable") +
       "** across " +
       Object.keys(h.clones).length +
       " reported days.",
