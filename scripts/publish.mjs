@@ -3,6 +3,9 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { pinnedCli } from "./release-cli.mjs";
+import { verifiedArchives } from "./release-artifact.mjs";
+import { cli as npmPin } from "./dependency-age.mjs";
 import { verifyRegistry } from "./registry.mjs";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -61,7 +64,7 @@ export function authorize(plan, env, git, npmVersion) {
     env.GITHUB_SHA,
     "refs/remotes/origin/main",
   );
-  assert.equal(npmVersion, "11.21.3", "Unexpected release npm version");
+  assert.equal(npmVersion, npmPin.version, "Unexpected release npm version");
   assert(
     env.ACTIONS_ID_TOKEN_REQUEST_URL && env.ACTIONS_ID_TOKEN_REQUEST_TOKEN,
     "Missing GitHub OIDC",
@@ -112,17 +115,24 @@ if (
     "Cannot pass both --dry-run and --publish",
   );
   const dryRun = !args.includes("--publish");
-  const cli = [
-    process.env.npm_execpath,
-    join(dirname(process.execPath), "node_modules/npm/bin/npm-cli.js"),
-    join(dirname(process.execPath), "../lib/node_modules/npm/bin/npm-cli.js"),
-  ].find((p) => p && existsSync(p));
-  assert(cli, "Could not locate npm-cli.js");
   const plan = planRelease({
+    index: dryRun ? undefined : verifiedArchives(),
     refType: process.env.GITHUB_REF_TYPE,
     refName: process.env.GITHUB_REF_NAME,
     dryRun,
   });
+  const cli =
+    !dryRun || process.env.GITHUB_ACTIONS === "true"
+      ? await pinnedCli()
+      : [
+          process.env.npm_execpath,
+          join(dirname(process.execPath), "node_modules/npm/bin/npm-cli.js"),
+          join(
+            dirname(process.execPath),
+            "../lib/node_modules/npm/bin/npm-cli.js",
+          ),
+        ].find((p) => p && existsSync(p));
+  assert(cli, "Could not locate npm-cli.js");
   if (!dryRun) {
     authorize(
       plan,
