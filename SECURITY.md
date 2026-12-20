@@ -10,6 +10,14 @@ The guard reads the Git index or a specified commit. It checks file types, works
 
 On a trusted clone run `node scripts/install-hooks.mjs` to install local pre-commit and pre-push checks. Refresh this snapshot after reviewing guard updates. Git hooks can be bypassed and do not follow a clone. To check the index manually run `npm run guard`.
 
+## Dependency hold and release approval
+
+Run `node scripts/dependency-age.mjs` before installing from a changed lockfile. CI requires 72 elapsed hours since npm published each locked external version, including transitive, development and optional platform dependencies, plus the release CLI. A missing timestamp, unavailable metadata, or mismatched identity, tarball URL or digest blocks validation. Retry after the printed UTC deadline or when registry access recovers. Age alone cannot establish safety.
+
+PR validation uses the base revision's checker. When first introducing it, the bootstrap path permits only unchanged manifests and lockfile. Local npm commands and downstream SDK consumers do not automatically inherit this repository policy.
+
+Review the [release handoff](docs/RELEASE.md) before approving the `npm-release` environment. Configure GitHub separately to require owner review on workflow changes, restrict release tag creation and updates, and limit allowed actions. Add an independent reviewer before disabling self-approval and administrator bypass so the sole maintainer retains a release path.
+
 ## Network and release boundaries
 
 The isolated job fetches dependencies online from manifests with lifecycle scripts disabled. It then runs the SDK build, tests, media check and packaging in a new unprivileged Linux container with external networking disabled. Only the temporary project directory is mounted. The full cross-platform jobs run on main with network access. Neither workflow publishes packages.

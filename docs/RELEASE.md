@@ -50,9 +50,13 @@ Run `node evals/storage-concurrency.mjs` for a 24-second 240p source, nine objec
 
 ### GitHub OIDC
 
-Pushing a version tag matching `v*.*.*` starts the [release workflow](../.github/workflows/release.yml). The tag must match `v` plus the version in tokens.json. The workflow checks repository policy, audits dependencies, runs the four-platform test matrix and simulates publishing all three packages on Linux. Tag pushes always skip the publishing job and receive no OIDC write permission.
+Pushing a version tag matching `v*.*.*` starts the [release workflow](../.github/workflows/release.yml). The tag must match `v` plus the version in tokens.json. The workflow checks repository policy, audits dependencies, runs Linux builds alongside Windows and both macOS architectures and simulates publishing all three packages on Linux. Tag pushes always skip the publishing job and receive no OIDC write permission.
 
-For a manual validation, keep `dry_run` enabled. Locally, run `npm run packages` and `node scripts/publish.mjs --dry-run` with registry access.
+For a manual validation, keep `dry_run` enabled. Locally, run `node scripts/dependency-age.mjs`, `npm run packages` and `node scripts/publish.mjs --dry-run` with registry access.
+
+The read-only Linux build dry-runs the three packages, then uploads only their tarballs for two days. The job passes the artifact ID and a SHA-512 digest covering the commit, run ID, version, tag, package names and archive hashes through job outputs. The publisher downloads that ID and verifies the exact file set, size limits and digest before contacting npm. If approval arrives after expiry, rerun validation and review the fresh build. A digest protects the handoff. A compromised builder could change both the bytes and the digest.
+
+The publisher checks out only release scripts and manifests. It verifies the npm CLI archive against the SHA-512 pin in `scripts/dependency-age.mjs` before extracting it. It runs no workspace installation, build or package lifecycle scripts.
 
 The live job requires an explicit false input, an alpha tag matching `v` plus the version in tokens.json, a commit reachable from origin/main, and reviewer approval in the GitHub environment `npm-release`. Limit environment deployments to tags matching `v*.*.*-alpha.*`. Only this job requests `id-token: write`. Use the pinned Node and npm versions from the workflow. Never add an npm token.
 

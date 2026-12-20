@@ -173,7 +173,7 @@ test("version tag pushes validate without credentials or publication", () => {
     "if: github.event_name == 'workflow_dispatch' && github.event.inputs.dry_run == 'false' && github.ref_type == 'tag'",
   );
   assert.match(publication, /environment: npm-release/);
-  assert.match(publication, /needs: \[guard, verify\]/);
+  assert.match(publication, /needs: \[guard, verify, build\]/);
 });
 
 test("live releases require the exact workflow, tag, main ancestry and OIDC", () => {
@@ -277,4 +277,135 @@ test("release retries skip only identical versions and fail closed on registry e
     }),
     /offline/,
   );
+});
+
+import {
+  checkVersion,
+  verifyAge,
+  hold,
+  cli,
+} from "../scripts/dependency-age.mjs";
+import {
+  inspectArchives,
+  verifiedArchives,
+} from "../scripts/release-artifact.mjs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { release } from "../scripts/registry.mjs";
+
+test("72-hour hold checks exact time, registry identity, checksum and source", () => {
+  const now = Date.UTC(2026, 0, 10);
+  const spec = {
+    version: "1.0.0",
+    integrity: cli.integrity,
+    resolved: "https://registry.npmjs.org/demo/-/demo-1.0.0.tgz",
+  };
+  const dist = { integrity: spec.integrity, tarball: spec.resolved };
+  const check = (time, overrides = {}) =>
+    checkVersion(
+      "demo",
+      spec,
+      {
+        name: "demo",
+        versions: {
+          "1.0.0": { name: "demo", version: spec.version, dist, ...overrides },
+        },
+        time: { "1.0.0": time },
+      },
+      now,
+    );
+  const valid = new Date(now - hold).toISOString();
+  assert.equal(hold, 259200000);
+  assert.equal(check(valid), now - hold);
+  for (const t of [
+    new Date(now - hold + 1).toISOString(),
+    new Date(now + 1).toISOString(),
+    undefined,
+    "invalid",
+  ])
+    assert.throws(() => check(t));
+  for (const override of [
+    { name: "other" },
+    { dist: { ...dist, integrity: "bad" } },
+    { dist: { ...dist, tarball: "bad" } },
+  ])
+    assert.throws(() => check(valid, override));
+});
+
+test("hold fails closed for offline nested optional packages and release CLI", async () => {
+  const lock = {
+    lockfileVersion: 3,
+    packages: {
+      "node_modules/outer/node_modules/@scope/native": {
+        version: "1.0.0",
+        optional: true,
+        resolved: "https://registry.npmjs.org/@scope/native/-/native-1.0.0.tgz",
+        integrity: cli.integrity,
+      },
+    },
+  };
+  await assert.rejects(
+    verifyAge(lock, async () => {
+      throw Error("offline");
+    }),
+    /@scope\/native metadata unavailable.*\nnpm metadata unavailable/,
+  );
+});
+
+test("only the three sealed archives from this commit and run are accepted", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "slimflux-seal-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const env = { GITHUB_SHA: "a".repeat(40), GITHUB_RUN_ID: "123" };
+  const { version, packages } = release();
+  const files = Object.keys(packages).map((id) =>
+    join(dir, "slimflux-video-" + id + "-" + version + ".tgz"),
+  );
+  for (const f of files) writeFileSync(f, "fixture");
+  env.RELEASE_DIGEST = inspectArchives(dir, env).digest;
+  assert.equal(Object.keys(verifiedArchives(dir, env).packages).length, 3);
+  for (const change of [
+    { GITHUB_SHA: "b".repeat(40) },
+    { GITHUB_RUN_ID: "456" },
+    { RELEASE_DIGEST: undefined },
+  ])
+    assert.throws(
+      () => verifiedArchives(dir, { ...env, ...change }),
+      /digest mismatch/,
+    );
+  writeFileSync(files[0], "changed");
+  assert.throws(() => verifiedArchives(dir, env), /digest mismatch/);
+  rmSync(files[0]);
+  assert.throws(() => inspectArchives(dir, env));
+  writeFileSync(files[0], "fixture");
+  writeFileSync(join(dir, "extra.tgz"), "extra");
+  assert.throws(() => inspectArchives(dir, env));
+});
+
+test("workflows restrict action references and OIDC", () => {
+  for (const source of [
+    "- uses: actions/checkout@main",
+    "on: pull_request_target",
+    "id-token: write",
+  ])
+    assert.throws(() => inspectText(".github/workflows/test.yml", source));
+  const yaml = readFileSync(".github/workflows/release.yml", "utf8").replaceAll(
+    "\r\n",
+    "\n",
+  );
+  const [before, publish] = yaml.split("\n  publish:\n");
+  assert.match(
+    before,
+    /node scripts\/dependency-age.mjs[\s\S]*npm ci[\s\S]*build:\n[\s\S]*scripts\/release-artifact.mjs[\s\S]*actions\/upload-artifact@/,
+  );
+  assert.match(
+    publish,
+    /artifact-ids: \$\{\{ needs.build.outputs.artifact-id \}\}/,
+  );
+  assert.match(
+    publish,
+    /RELEASE_DIGEST: \$\{\{ needs.build.outputs.digest \}\}/,
+  );
+  assert.doesNotMatch(publish, /npm (ci|install|run)|verify-sdk|npx\b/);
+  assert.equal(yaml.match(/id-token: write/g)?.length, 1);
 });

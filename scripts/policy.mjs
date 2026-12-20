@@ -18,6 +18,17 @@ export function inspectText(path, text) {
     path + ": possible credential",
   );
   if (!/\.(?:[cm]?[jt]s|html|yml|yaml)$/.test(path)) return;
+  if (/^\.github\/(?:workflows|actions)\/.*\.ya?ml$/.test(path)) {
+    assert(!/\bpull_request_target\b/.test(text), "Privileged PR trigger");
+    if (path !== ".github/workflows/release.yml")
+      assert(!/id-token\s*:\s*write/.test(text), "Unexpected OIDC permission");
+    for (const [, ref] of text.matchAll(/^\s*(?:-\s*)?uses:\s*(\S+)/gm))
+      assert(
+        ref === "./.github/actions/verify-sdk" ||
+          /^actions\/[\w-]+@[a-f0-9]{40}$/.test(ref),
+        "Unpinned or unexpected action " + ref,
+      );
+  }
   if (/^packages\/playback\/(?:src|dist)\//.test(path))
     assert(
       !/["']node:|\brequire\s*\(\s*["'](?:node:)?(?:fs|path|os|crypto|net|http|https|stream|module|url|child_process|worker_threads)["']/.test(

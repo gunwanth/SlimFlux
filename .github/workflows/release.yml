@@ -20,19 +20,25 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 22
+          node-version: "22.23.1"
       - name: Check release tag against the package version
         if: github.ref_type == 'tag'
-        run: test "$GITHUB_REF_NAME" = "v$(jq -er .version tokens.json)"
+        run: |
+          git merge-base --is-ancestor HEAD refs/remotes/origin/main
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$GITHUB_REF_NAME" = "v$(jq -er .version tokens.json)"
       - name: Check repository policy and guard tests
         run: |
           node scripts/guard.mjs
           node --test tests/guard.test.mjs
-      - name: Audit production dependencies and registry signatures
+      - name: Enforce the 72-hour hold and audit dependencies and registry signatures
         run: |
+          node scripts/dependency-age.mjs
           npm ci --ignore-scripts --include=optional
+          npm audit --audit-level=high
           npm audit --omit=dev
           npm audit signatures
   verify:
@@ -41,24 +47,44 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-26-intel, macos-26]
+        os: [windows-latest, macos-26-intel, macos-26]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - uses: ./.github/actions/verify-sdk
-      - name: Validate all archives without release credentials
-        if: runner.os == 'Linux'
+  build:
+    needs: guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      digest: ${{ steps.seal.outputs.digest }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/verify-sdk
+      - name: Validate packages without publication credentials
         run: |
-          npm install --global npm@11.21.3 --ignore-scripts --no-audit --no-fund
+          node scripts/registry.mjs check
           node scripts/publish.mjs --dry-run
+      - id: seal
+        run: node scripts/release-artifact.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: slimflux-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release-archives/*.tgz
+          if-no-files-found: error
+          retention-days: 2
   publish:
     if: github.event_name == 'workflow_dispatch' && github.event.inputs.dry_run == 'false' && github.ref_type == 'tag'
     concurrency:
       group: slimflux-npm-release
       cancel-in-progress: false
-    needs: [guard, verify]
+    needs: [guard, verify, build]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: npm-release
@@ -70,6 +96,17 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/publish.mjs
+            /scripts/registry.mjs
+            /scripts/policy.mjs
+            /scripts/dependency-age.mjs
+            /scripts/release-cli.mjs
+            /scripts/release-artifact.mjs
+            /tokens.json
+            /package.json
+            /packages/*/package.json
       - name: Require a matching tag on main before running project code
         run: |
           git merge-base --is-ancestor HEAD refs/remotes/origin/main
@@ -78,18 +115,19 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22.23.1"
-      - name: Install trusted publishing CLI
+      - name: Require build outputs before download
+        env:
+          ARTIFACT_ID: ${{ needs.build.outputs.artifact-id }}
+          RELEASE_DIGEST: ${{ needs.build.outputs.digest }}
         run: |
-          npm install --global npm@11.21.3 --ignore-scripts --no-audit --no-fund
-          test "$(npm --version)" = "11.21.3"
-      - name: Install locked dependencies
-        run: |
-          npm ci --ignore-scripts --include=optional
-      - name: Build, pack, and validate release archives
-        run: |
-          npm run packages
-          node scripts/registry.mjs check
-          node scripts/lean.mjs
-          npm run check-pack
+          [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]
+          [[ "$RELEASE_DIGEST" =~ ^[a-f0-9]{128}$ ]]
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact-id }}
+          merge-multiple: true
+          path: release-archives
       - name: Publish missing verified versions through npm OIDC
+        env:
+          RELEASE_DIGEST: ${{ needs.build.outputs.digest }}
         run: node scripts/publish.mjs --publish

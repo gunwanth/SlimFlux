@@ -55,6 +55,29 @@ try {
     ],
     { cwd: dir, stdio: "inherit" },
   );
+  // Consumer installs resolve independently. Reject drift before loading any code.
+  const locked = JSON.parse(
+    await readFile("package-lock.json", "utf8"),
+  ).packages;
+  const consumer = JSON.parse(
+    await readFile(join(dir, "package-lock.json"), "utf8"),
+  ).packages;
+  for (const [path, pkg] of Object.entries(consumer)) {
+    if (!path || imports.some((name) => path === "node_modules/" + name))
+      continue;
+    const name = path.split("node_modules/").at(-1);
+    assert(
+      Object.entries(locked).some(
+        ([key, pin]) =>
+          key.split("node_modules/").at(-1) === name &&
+          pin.version === pkg.version &&
+          pin.resolved === pkg.resolved &&
+          pin.integrity &&
+          pin.integrity === pkg.integrity,
+      ),
+      path + " is outside the age-checked lockfile",
+    );
+  }
   // Inspect the installed manifests, so new subpaths cannot skip the peer-free check.
   const standalone = [];
   const peers = new Set();
