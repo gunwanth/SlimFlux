@@ -1,0 +1,56 @@
+name: SlimFlux adoption
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 12 20-31 12 *"
+    - cron: "17 12 1-20 1 *"
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: slimflux-adoption
+  cancel-in-progress: false
+jobs:
+  collect:
+    if: github.repository == 'gunwanth/SlimFlux' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Limit collection to the campaign and two catch-up days
+        id: window
+        run: |
+          today=$(date -u +%Y%m%d)
+          if (( today >= 20261220 && today <= 20270120 )); then
+            echo "active=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: steps.window.outputs.active == 'true'
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /scripts/adoption.mjs
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: steps.window.outputs.active == 'true'
+        with:
+          node-version: "22.23.1"
+      - name: Read aggregate clone traffic when enabled
+        if: steps.window.outputs.active == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.SLIMFLUX_TRAFFIC_TOKEN }}
+        run: |
+          mkdir -p results
+          if [[ -n "$GH_TOKEN" ]] && gh api repos/gunwanth/SlimFlux/traffic/clones > "$RUNNER_TEMP/clones.json"; then
+            cp "$RUNNER_TEMP/clones.json" results/clones.json
+          fi
+      - name: Collect public package and repository metrics
+        if: steps.window.outputs.active == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/adoption.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.window.outputs.active == 'true'
+        with:
+          name: adoption
+          path: results/adoption/
+          retention-days: 60
+          if-no-files-found: error
