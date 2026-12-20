@@ -239,7 +239,7 @@ async function track() {
             ":" +
             end +
             "/" +
-            name.replace("/", "%2F"),
+            name.replaceAll("/", "%2F"),
           { signal: AbortSignal.timeout(30000) },
         );
         assert(response.ok);
