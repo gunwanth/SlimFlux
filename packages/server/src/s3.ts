@@ -1,11 +1,19 @@
-import type { S3Client } from "@aws-sdk/client-s3";
 import { stat } from "node:fs/promises";
 import { runPool } from "./pipeline/pool.js";
+import { fail } from "./pipeline/runtime.js";
 import type { Storage } from "./index.js";
+export interface S3ClientLike {
+  send(command: any, options?: any): Promise<any>;
+}
 let awsSdk: Promise<typeof import("@aws-sdk/client-s3")> | undefined;
 let fsMod: Promise<typeof import("node:fs")> | undefined;
+const loadS3 = () =>
+  (awsSdk ??= import("@aws-sdk/client-s3").catch((cause) => {
+    awsSdk = undefined;
+    throw fail("PEER_DEPENDENCY_MISSING", "Missing @aws-sdk/client-s3", false, cause);
+  }));
 export function s3(
-  client: S3Client,
+  client: S3ClientLike,
   Bucket: string,
   opts: { partConcurrency?: number } = {},
 ): Storage {
@@ -15,7 +23,7 @@ export function s3(
     partConcurrency < 1 ||
     partConcurrency > 8
   )
-    throw Error("Invalid part concurrency");
+    throw fail("INVALID_STORAGE_CONFIG", "Invalid part concurrency");
   return {
     async put(Key, file, ContentType, abortSignal) {
       abortSignal?.throwIfAborted();
@@ -28,10 +36,7 @@ export function s3(
           AbortMultipartUploadCommand,
         },
         { createReadStream },
-      ] = await Promise.all([
-        (awsSdk ??= import("@aws-sdk/client-s3")),
-        (fsMod ??= import("node:fs")),
-      ]);
+      ] = await Promise.all([loadS3(), (fsMod ??= import("node:fs"))]);
       const { size } = await stat(file);
       const base = { Bucket, Key };
       const options = { abortSignal };
@@ -53,7 +58,7 @@ export function s3(
         new CreateMultipartUploadCommand({ ...base, ContentType }),
         options,
       );
-      if (!UploadId) throw Error("Missing multipart ID");
+      if (!UploadId) throw fail("STORAGE_WRITE_FAILED", "Missing multipart ID");
       const upload = { ...base, UploadId };
       try {
         const parts: { start: number; end: number; PartNumber: number }[] = [];
@@ -80,7 +85,7 @@ export function s3(
               }),
               options,
             );
-            if (!ETag) throw Error("Missing part ETag");
+            if (!ETag) throw fail("STORAGE_WRITE_FAILED", "Missing part ETag");
             Parts[i] = { PartNumber, ETag };
           },
         );
@@ -106,7 +111,8 @@ export function r2(
   bucket: string,
   credentials: { accessKeyId: string; secretAccessKey: string },
 ): Storage {
-  if (!/^[a-f0-9]{32}$/.test(account)) throw Error("Invalid R2 account");
+  if (!/^[a-f0-9]{32}$/.test(account))
+    throw fail("INVALID_STORAGE_CONFIG", "Invalid R2 account");
   const config = {
     endpoint: "https://" + account + ".r2.cloudflarestorage.com",
     region: "auto",
@@ -116,10 +122,16 @@ export function r2(
   let storage: Promise<Storage> | undefined;
   return {
     async put(...args) {
-      storage ??= import("@aws-sdk/client-s3").then(({ S3Client }) =>
+      storage ??= loadS3().then(({ S3Client }) =>
         s3(new S3Client(config), bucket),
       );
-      return (await storage).put(...args);
+      try {
+        return await (await storage).put(...args);
+      } catch (e) {
+        if ((e as { code?: string })?.code === "PEER_DEPENDENCY_MISSING")
+          storage = undefined;
+        throw e;
+      }
     },
   };
 }

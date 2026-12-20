@@ -1,13 +1,19 @@
 # @slimflux/video-auth
 
-Authorize private HLS playback from the first playlist request through the last fragment and AES key. Your application authenticates users and decides who can watch each asset. SlimFlux issues short-lived sessions and checks them on each request.
+**0.1.0-alpha.2** · Authorize private HLS playback from the first playlist request through the last fragment and AES key. Your application authenticates users and decides who can watch each asset. SlimFlux issues short-lived sessions and checks them on each request.
 
 [Entry points](#entry-points) · [HTTP routes](#http-routes) · [Sessions](#issue-and-verify-tokens) · [Rate limits](#rate-limits) · [Cloud storage](#private-cloud-storage)
+
+## Key rotation and revocation
+
+Keep both signing keys on the server. Use at least 32 random bytes for each key. Recheck the session on every playlist, initialization file, segment and key request, including cache hits. Install `@azure/storage-blob` before importing the Azure subpath.
+
+Pass `{ previous: { secret: oldKey, until: deadlineMs }, isRevoked, onAudit }` as the second argument to `sessions`. Only the new key issues sessions. `isRevoked` must resolve `false` to allow access. `onAudit` reports session decisions. Azure client factories resolve at adapter construction.
 
 ## Serve a private video
 
 ```sh
-npm install @slimflux/video-auth@alpha
+npm install @slimflux/video-auth
 ```
 
 Use Node.js 22+ for this example. You need an existing login system, an access check, and a private directory produced by [video-server](https://www.npmjs.com/package/@slimflux/video-server) using `local('./private')`. No Redis or cloud account is required.

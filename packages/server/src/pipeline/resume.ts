@@ -1,3 +1,18 @@
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
+export function invalid(message: string, code = "UPLOAD_INVALID") {
+  return Object.assign(Error(message), { code, retryable: false });
+}
+export async function digest(path: string, signal?: AbortSignal) {
+  const hash = createHash("sha512");
+  for await (const block of createReadStream(path, { signal }))
+    hash.update(block);
+  return hash.digest("hex");
+}
+export function parseLength(text: string) {
+  const fields = /^(?:([a-f0-9]{128}):)?([1-9][0-9]{0,15})$/.exec(text);
+  return { total: Number(fields?.[2]), expected: fields?.[1] };
+}
 import { setTimeout as wait } from "node:timers/promises";
 import {
   mkdir,
@@ -12,6 +27,7 @@ import {
 import { join } from "node:path";
 import { limits } from "../media/limits.js";
 import { reserve } from "./capacity.js";
+import { fail } from "./runtime.js";
 
 function basePath(root: string, id: string) {
   if (
@@ -20,12 +36,16 @@ function basePath(root: string, id: string) {
       id,
     )
   )
-    throw Error("Invalid upload chunk");
+    throw invalid("Invalid upload chunk");
   return join(root, id);
 }
 
 /** Resume offset. */
-export async function uploadStatus(root: string, assetId: string) {
+export async function uploadStatus(
+  root: string,
+  assetId: string,
+  hashPrefix = false,
+) {
   const base = basePath(root, assetId),
     lock = base + ".lock";
   const size = async (path: string) =>
@@ -50,11 +70,16 @@ export async function uploadStatus(root: string, assetId: string) {
     if (done !== undefined)
       return { offset: done, total: done, complete: true };
     if ((await size(base + ".length")) === undefined) return null;
-    const total = Number(await readFile(base + ".length", "utf8")),
+    const { total } = parseLength(await readFile(base + ".length", "utf8")),
       offset = (await size(base + ".part")) ?? 0;
     if (!Number.isSafeInteger(total) || total <= offset)
-      throw Error("Invalid upload state");
-    return { offset, total, complete: false };
+      throw invalid("Invalid upload state", "UPLOAD_STATE_INVALID");
+    return {
+      offset,
+      total,
+      complete: false,
+      ...(hashPrefix && offset ? { sha512: await digest(base + ".part") } : {}),
+    };
   } finally {
     await rmdir(lock);
   }
@@ -67,12 +92,16 @@ export async function appendUpload(o: {
   offset: number;
   total: number;
   chunk: Uint8Array;
+  expectedSha512?: string;
   limits?: { maxBytes?: number };
   diskHeadroom?: number;
   signal?: AbortSignal;
 }) {
   const { root, assetId, offset, total, chunk, signal } = o;
   if (
+    (o.expectedSha512 !== undefined &&
+      (typeof o.expectedSha512 !== "string" ||
+        !/^[a-f0-9]{128}$/.test(o.expectedSha512))) ||
     !Number.isSafeInteger(offset) ||
     offset < 0 ||
     !Number.isSafeInteger(total) ||
@@ -82,7 +111,7 @@ export async function appendUpload(o: {
     chunk.length > 16 * 1024 ** 2 ||
     offset + chunk.length > total
   )
-    throw Error("Invalid upload chunk");
+    throw invalid("Invalid upload chunk");
   signal?.throwIfAborted();
   const base = basePath(root, assetId),
     lock = base + ".lock",
@@ -100,22 +129,31 @@ export async function appendUpload(o: {
         },
       )
     )
-      throw Error("Already completed");
+      throw invalid("Already completed", "UPLOAD_COMPLETE");
     const release = await reserve(root, total - offset, o.diskHeadroom ?? 0);
     try {
       if (!offset)
-        await writeFile(meta, String(total), { flag: "wx", mode: 0o600 }).catch(
-          (e) => {
-            if (e.code !== "EEXIST") throw e;
-          },
-        );
-      if ((await readFile(meta, "utf8")) !== String(total))
-        throw Error("Changed upload length");
+        await writeFile(
+          meta,
+          (o.expectedSha512 ? o.expectedSha512 + ":" : "") + total,
+          { flag: "wx", mode: 0o600 },
+        ).catch((e) => {
+          if (e.code !== "EEXIST") throw e;
+        });
+      const saved = parseLength(await readFile(meta, "utf8"));
+      if (
+        saved.total !== total ||
+        (o.expectedSha512 !== undefined && saved.expected !== o.expectedSha512)
+      )
+        throw invalid("Changed upload length or checksum", "UPLOAD_CONFLICT");
       const handle = await open(part, offset ? "r+" : "a+", 0o600);
       const next = offset + chunk.length;
       try {
         if ((await handle.stat()).size !== offset)
-          throw Error("Stale upload offset");
+          throw Object.assign(Error("Stale upload offset"), {
+            code: "UPLOAD_OFFSET_MISMATCH",
+            retryable: true,
+          });
         try {
           let i = 0;
           while (i < chunk.length) {
@@ -125,7 +163,8 @@ export async function appendUpload(o: {
               chunk.length - i,
               offset + i,
             );
-            if (!bytesWritten) throw Error("Short write");
+            if (!bytesWritten)
+              throw fail("UPLOAD_WRITE_FAILED", "Short write", true);
             i += bytesWritten;
           }
           await handle.sync();
@@ -139,6 +178,12 @@ export async function appendUpload(o: {
       }
       if (next === total) {
         try {
+          if (saved.expected && (await digest(part, signal)) !== saved.expected)
+            throw invalid(
+              "Upload integrity mismatch",
+              "UPLOAD_INTEGRITY_FAILED",
+            );
+          signal?.throwIfAborted();
           await link(part, input);
         } catch (e) {
           const h = await open(part, "r+");

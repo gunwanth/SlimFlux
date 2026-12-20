@@ -30,7 +30,10 @@ export function signedPlayback(
             parsed.password ||
             parsed.hash
           )
-            throw Error("Invalid signed origin");
+            throw Object.assign(Error("Invalid signed origin"), {
+              code: "INVALID_SIGNED_ORIGIN",
+              retryable: false,
+            });
           const response = await transport(url, {
             redirect: "error",
             cache: "no-store",
@@ -57,7 +60,8 @@ export function signedPlayback(
           });
         };
         const result =
-          policy.segments && object.endsWith(".m4s")
+          policy.segments &&
+          (object.endsWith(".m4s") || object.endsWith("/init.mp4"))
             ? await policy.segments(object, load)
             : await load();
         if (Date.now() >= viewer.expiresAt || signal.aborted) {

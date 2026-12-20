@@ -201,7 +201,10 @@ test("streamed input publishes a UUID hierarchy and exact byte totals, direct lo
           }),
         },
       }),
-      /simulated failure/,
+      (e) =>
+        e.code === "STORAGE_WRITE_FAILED" &&
+        e.retryable === false &&
+        e.cause.message === "simulated failure",
     );
     assert.equal(peak, 2);
     assert.equal(drained, true);

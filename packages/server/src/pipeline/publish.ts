@@ -17,7 +17,9 @@ import { ladder } from "../media/ladder.js";
 import { renditionArgs } from "../media/arguments.js";
 import type { MediaMetadata } from "../media/metadata.js";
 import type { Job } from "./job.js";
+import { admit } from "./admission.js";
 import { runPool } from "./pool.js";
+import { fail } from "./runtime.js";
 export interface ProcessResult {
   assetId: string;
   compression: {
@@ -37,7 +39,16 @@ export async function publish(
   asset: string,
   crf: number,
   meta: MediaMetadata,
-  encode: (args: string[], dir: string) => Promise<void>,
+  hardware: boolean,
+  report: (
+    stage: import("./job.js").Progress["stage"],
+    percent: number,
+  ) => void,
+  encode: (
+    args: string[],
+    dir: string,
+    tick: (fraction: number) => void,
+  ) => Promise<void>,
 ): Promise<ProcessResult> {
   const levels = ladder(meta.width, meta.height);
   o.onPlan?.(levels.length);
@@ -45,31 +56,77 @@ export async function publish(
     key = randomBytes(16),
     uri = o.encryption?.uri(asset, keyId);
   if (o.encryption && (!uri || /["\r\n]/.test(uri)))
-    throw Error("Invalid key URI");
+    throw fail("INVALID_ENCRYPTION", "Invalid key URI");
   const temp = await mkdtemp(join(o.stagingRoot ?? tmpdir(), "slimflux-"));
   let tx: Awaited<ReturnType<NonNullable<Job["storage"]["begin"]>>> | undefined;
   let outputBytes = 0,
     objects = 0;
-  const put = async (name: string) => {
-    const { size } = await stat(join(temp, name));
+  let slot: ReturnType<typeof admit> | undefined;
+  const put = async (name: string, known?: number) => {
+    const size = known ?? (await stat(join(temp, name))).size;
     o.signal?.throwIfAborted();
-    await (tx?.store ?? o.storage).put(
-      asset + "/" + name,
-      join(temp, name),
-      contentType(name),
-      o.signal,
-    );
+    try {
+      await (tx?.store ?? o.storage).put(
+        asset + "/" + name,
+        join(temp, name),
+        contentType(name),
+        o.signal,
+      );
+    } catch (cause) {
+      o.signal?.throwIfAborted();
+      throw Object.assign(Error("Storage write failed", { cause }), {
+        code: "STORAGE_WRITE_FAILED",
+        retryable: false,
+      });
+    }
     outputBytes += size;
     objects++;
   };
   try {
+    slot = admit(o, meta, levels);
     tx = await o.storage.begin?.(asset);
-    const batch = o.batchSize ?? 1;
+    if (o.requireAtomic && !tx)
+      throw fail("STORAGE_TRANSACTION_REQUIRED", "Missing storage transaction");
+    let encoder = hardware ? "h264_qsv" : o.encoder;
+    const { batch, budget } = slot;
     let master = "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n";
-    for (let i = 0; i < levels.length; i += batch) {
+    for (let i = 0; i < levels.length;) {
       const group = levels.slice(i, i + batch);
-      for (const l of group) await mkdir(join(temp, String(l.height)));
-      await encode(renditionArgs(o.input, meta, group, crf, o.encoder), temp);
+      while (group.reduce((s, l) => s + l.width * l.height, 0) > budget)
+        group.pop();
+      const tick = (part: number) =>
+        report("encode", 1 + (96 * (i + group.length * part)) / levels.length);
+      tick(0);
+      async function transcode() {
+        for (const l of group) await mkdir(join(temp, String(l.height)));
+        await encode(
+          renditionArgs(
+            o.input,
+            meta,
+            group,
+            crf,
+            encoder,
+            o.resources?.threads,
+          ),
+          temp,
+          tick,
+        );
+      }
+      try {
+        await transcode();
+      } catch (error) {
+        o.signal?.throwIfAborted();
+        if (!hardware || encoder !== "h264_qsv") throw error;
+        encoder = "libx264";
+        for (const l of group)
+          await rm(join(temp, String(l.height)), {
+            recursive: true,
+            force: true,
+          });
+        await transcode();
+      }
+      tick(1);
+      i += group.length;
       for (const level of group) {
         const { height: h, width: w } = level;
         const dir = join(temp, String(h));
@@ -82,12 +139,14 @@ export async function publish(
             "#EXT-X-TARGETDURATION:1",
           );
         if (!list.includes("#EXT-X-ENDLIST") || !list.includes(".m4s"))
-          throw Error("Incomplete HLS");
+          throw fail("INCOMPLETE_HLS", "Incomplete HLS");
         if (uri) await writeFile(path, await encrypt(dir, list, key, uri));
         else if (list !== raw) await writeFile(path, list);
         const rates = await variantRates(dir, list);
         const files = (await readdir(dir)).filter((f) => f !== "index.m3u8");
-        await runPool(files, o.uploadConcurrency ?? 1, (f) => put(h + "/" + f));
+        await runPool(files, o.uploadConcurrency ?? 1, (f) =>
+          put(h + "/" + f, rates.bytes.get(f)),
+        );
         await put(h + "/index.m3u8");
         await rm(dir, { recursive: true, force: true });
         master +=
@@ -106,14 +165,24 @@ export async function publish(
       }
     }
     o.signal?.throwIfAborted();
+    report("publish", 98);
     if (o.encryption) await o.encryption.save(asset, keyId, Buffer.from(key));
     await writeFile(join(temp, "master.m3u8"), master);
     await put("master.m3u8");
-    await tx?.commit();
+    if (tx) o.signal?.throwIfAborted();
+    try {
+      await tx?.commit();
+    } catch (cause) {
+      throw Object.assign(Error("Storage commit failed", { cause }), {
+        code: "STORAGE_COMMIT_FAILED",
+        retryable: false,
+      });
+    }
+    report("complete", 100);
     return {
       assetId: asset,
       compression: {
-        crf: o.encoder === "h264_qsv" ? null : crf,
+        crf: encoder === "h264_qsv" ? null : crf,
         inputBytes: meta.sizeBytes,
         outputBytes,
         objects,
@@ -125,6 +194,7 @@ export async function publish(
       levels,
     };
   } finally {
+    slot?.release();
     key.fill(0);
     await Promise.all([
       tx?.cleanup(),

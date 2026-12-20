@@ -24,20 +24,83 @@ const decode = (value: string) =>
   Uint8Array.from(atob(value.replaceAll("-", "+").replaceAll("_", "/")), (c) =>
     c.charCodeAt(0),
   );
-export function sessions(secret: Uint8Array, now = Date.now) {
-  if (secret.length < 32) throw Error("Use at least 32 random bytes");
-  const utf = new TextEncoder();
-  const key = crypto.subtle.importKey(
-    "raw",
-    new Uint8Array(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign", "verify"],
-  );
-  async function verify(
+
+export type Decision =
+  | "SESSION_ALLOWED"
+  | "SESSION_DENIED"
+  | "SESSION_REVOKED"
+  | "REVOCATION_UNAVAILABLE";
+export interface SessionOptions {
+  now?: () => number;
+  previous?: { secret: Uint8Array; until: number };
+  isRevoked?: (claims: Readonly<Claims>) => Promise<boolean>;
+  onAudit?: (event: {
+    action: "issue" | "verify";
+    code: Decision;
+    allowed: boolean;
+    asset: string;
+    scope: Scope;
+    session?: string;
+  }) => void;
+}
+export function sessions(
+  secret: Uint8Array,
+  config: SessionOptions | (() => number) = {},
+) {
+  const {
+    now = Date.now,
+    previous,
+    isRevoked,
+    onAudit,
+  }: SessionOptions = typeof config === "function" ? { now: config } : config;
+  function audit(
+    action: "issue" | "verify",
+    asset: string,
+    scope: Scope,
+    c: Claims | null,
+    code: Decision = c ? "SESSION_ALLOWED" : "SESSION_DENIED",
+  ) {
+    try {
+      onAudit?.({
+        action,
+        asset: isUuid(asset) ? asset : "",
+        scope,
+        code,
+        allowed: !!c,
+        session: c?.session,
+      });
+    } catch {
+      /* telemetry is optional */
+    }
+  }
+  function importKey(secret: Uint8Array) {
+    if (!(secret instanceof Uint8Array) || secret.length < 32)
+      throw Object.assign(Error("Use at least 32 random bytes"), {
+        code: "INVALID_SIGNING_KEY",
+        retryable: false,
+      });
+    return crypto.subtle.importKey(
+      "raw",
+      new Uint8Array(secret),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign", "verify"],
+    );
+  }
+  const utf = new TextEncoder(),
+    key = importKey(secret),
+    until = previous?.until ?? 0;
+  if (previous && !Number.isSafeInteger(until))
+    throw Object.assign(Error("Invalid rotation deadline"), {
+      code: "INVALID_ROTATION",
+      retryable: false,
+    });
+  const prior = previous ? importKey(previous.secret) : undefined;
+  async function check(
     token: string,
     asset: string,
     scope: Scope,
+    context: { deadline: number },
   ): Promise<Claims | null> {
     try {
       if (
@@ -49,15 +112,13 @@ export function sessions(secret: Uint8Array, now = Date.now) {
         return null;
       const [data, sig] = token.split(".");
       if (encode(decode(sig)) !== sig) return null;
-      if (
-        !(await crypto.subtle.verify(
-          "HMAC",
-          await key,
-          decode(sig),
-          utf.encode(data),
-        ))
-      )
-        return null;
+      const valid = async (k: Promise<CryptoKey>) =>
+        crypto.subtle.verify("HMAC", await k, decode(sig), utf.encode(data));
+      if (!(await valid(key))) {
+        if (!prior || now() >= until || !(await valid(prior)) || now() >= until)
+          return null;
+        context.deadline = until;
+      }
       const c: Claims = JSON.parse(new TextDecoder().decode(decode(data)));
       return c.asset === asset &&
         isUuid(c.session) &&
@@ -72,6 +133,26 @@ export function sessions(secret: Uint8Array, now = Date.now) {
     } catch {
       return null;
     }
+  }
+  async function verify(token: string, asset: string, scope: Scope) {
+    const context = { deadline: Infinity };
+    let claims = await check(token, asset, scope, context);
+    let code: Decision = "SESSION_DENIED";
+    if (claims && isRevoked) {
+      try {
+        if ((await isRevoked(Object.freeze({ ...claims }))) !== false) {
+          claims = null;
+          code = "SESSION_REVOKED";
+        }
+      } catch {
+        claims = null;
+        code = "REVOCATION_UNAVAILABLE";
+      }
+    }
+    if (claims && now() >= Math.min(claims.expiresAt, context.deadline))
+      claims = null;
+    audit("verify", asset, scope, claims, claims ? "SESSION_ALLOWED" : code);
+    return claims;
   }
   return {
     verify,
@@ -91,7 +172,10 @@ export function sessions(secret: Uint8Array, now = Date.now) {
         ttlSeconds < 1 ||
         ttlSeconds > 86400
       )
-        throw Error("Invalid session");
+        throw Object.assign(Error("Invalid session"), {
+          code: "SESSION_INVALID",
+          retryable: false,
+        });
       const claims: Claims = {
         asset,
         subject,
@@ -100,6 +184,7 @@ export function sessions(secret: Uint8Array, now = Date.now) {
         expiresAt: now() + ttlSeconds * 1000,
       };
       const data = encode(utf.encode(JSON.stringify(claims)));
+      audit("issue", asset, scope, claims);
       return {
         claims,
         token:

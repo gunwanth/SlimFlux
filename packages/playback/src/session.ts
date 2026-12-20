@@ -12,9 +12,13 @@ export function sessionPolicy(
   const allowed = new Set(options.allowedOrigins);
   function validateUrl(value: string) {
     if (typeof value !== "string" || !value.trim())
-      throw Error("Invalid media URL");
-    const url = new URL(value, base);
+      throw Object.assign(Error("Invalid media URL"), {
+        code: "SESSION_INVALID",
+        retryable: false,
+      });
+    const url = URL.canParse(value, base) ? new URL(value, base) : null;
     if (
+      !url ||
       url.username ||
       url.password ||
       (url.protocol !== "https:" &&
@@ -25,7 +29,10 @@ export function sessionPolicy(
       (url.origin !== origin &&
         !(url.protocol === "https:" && allowed.has(url.origin)))
     )
-      throw Error("Untrusted media URL");
+      throw Object.assign(Error("Untrusted media URL"), {
+        code: "SESSION_INVALID",
+        retryable: false,
+      });
     return url.href;
   }
   const manifest = validateUrl(first.manifest);
@@ -36,7 +43,10 @@ export function sessionPolicy(
       remaining < 500 ||
       validateUrl(session.manifest) !== manifest
     )
-      throw Error("Expired or changed session");
+      throw Object.assign(Error("Expired or changed session"), {
+        code: "SESSION_INVALID",
+        retryable: false,
+      });
     return remaining;
   }
   lifetime(first);

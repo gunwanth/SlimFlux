@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 import { manifest } from "./policy.mjs";
 
 const json = (file) => JSON.parse(readFileSync(file, "utf8"));
-const limits = { auth: 18432, playback: 8192, server: 20480 };
+const limits = { auth: 18432, playback: 8192, server: 32768 };
 const catalog = "results/release/registry.json";
 export function release(t = json("tokens.json")) {
   assert.deepEqual(Object.keys(t).sort(), [

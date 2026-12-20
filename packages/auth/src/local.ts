@@ -24,7 +24,10 @@ export function localPlayback(
     const file = await realpath(join(dir, path));
     const rel = relative(dir, file);
     if (isAbsolute(rel) || rel.startsWith("..") || rel !== path)
-      throw Error("Invalid output path");
+      throw Object.assign(Error("Invalid output path"), {
+        code: "INVALID_OUTPUT_PATH",
+        retryable: false,
+      });
     return file;
   }
   const read = async (asset: string, path: string) =>

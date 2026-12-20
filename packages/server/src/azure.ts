@@ -1,6 +1,7 @@
 import type { ContainerClient } from "@azure/storage-blob";
 import { open, stat, readFile } from "node:fs/promises";
 import { runPool } from "./pipeline/pool.js";
+import { fail } from "./pipeline/runtime.js";
 import type { Storage } from "./index.js";
 let cryptoMod: Promise<typeof import("node:crypto")> | undefined;
 // Adapted from Thinkova backend/recordings/azure-blocks.ts.
@@ -14,7 +15,7 @@ export function azure(
     blockConcurrency < 1 ||
     blockConcurrency > 4
   )
-    throw Error("Invalid block concurrency");
+    throw fail("INVALID_STORAGE_CONFIG", "Invalid block concurrency");
   return {
     async put(name, file, type, abortSignal) {
       const { createHash } = await (cryptoMod ??= import("node:crypto"));
@@ -57,7 +58,8 @@ export function azure(
               length - offset,
               pos + offset,
             );
-            if (!bytesRead) throw Error("Source truncated");
+            if (!bytesRead)
+              throw fail("STORAGE_WRITE_FAILED", "Source truncated");
             offset += bytesRead;
           }
           const index = Buffer.alloc(4);
@@ -81,7 +83,7 @@ export function azure(
         if (
           (await client.getProperties({ abortSignal })).contentLength !== size
         )
-          throw Error("Azure size mismatch");
+          throw fail("STORAGE_WRITE_FAILED", "Azure size mismatch");
       } finally {
         await handle.close();
       }

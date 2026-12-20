@@ -1,8 +1,14 @@
 import type { ConnectionOptions } from "bullmq";
 import { createRequire } from "node:module";
+import { fail } from "./pipeline/runtime.js";
 let req: NodeRequire | undefined;
-const bull = (): typeof import("bullmq") =>
-  (req ??= createRequire(__filename))("bullmq");
+const bull = (): typeof import("bullmq") => {
+  try {
+    return (req ??= createRequire(__filename))("bullmq");
+  } catch (cause) {
+    throw fail("PEER_DEPENDENCY_MISSING", "Missing bullmq", false, cause);
+  }
+};
 
 export interface QueueConfig {
   connection: ConnectionOptions;
@@ -101,25 +107,25 @@ export function createVideoWorker(
   process: Processor,
 ) {
   if (!Number.isSafeInteger(concurrency) || concurrency < 1)
-    throw Error("Invalid worker concurrency");
+    throw fail("INVALID_QUEUE_CONFIG", "Invalid worker concurrency");
   if (
     !Number.isSafeInteger(stalledInterval) ||
     stalledInterval < 1000 ||
     stalledInterval > 3600000
   )
-    throw Error("Invalid stalled job check interval");
+    throw fail("INVALID_QUEUE_CONFIG", "Invalid stalled job check interval");
   if (
     !Number.isSafeInteger(lockDuration) ||
     lockDuration < 5000 ||
     lockDuration > 3600000
   )
-    throw Error("Invalid worker lock duration");
+    throw fail("INVALID_QUEUE_CONFIG", "Invalid worker lock duration");
   if (
     !Number.isSafeInteger(maxStalledCount) ||
     maxStalledCount < 1 ||
     maxStalledCount > 10
   )
-    throw Error("Invalid max stalled count");
+    throw fail("INVALID_QUEUE_CONFIG", "Invalid max stalled count");
   const { Worker, UnrecoverableError } = bull();
   return new Worker<VideoTask, VideoResult, "transcode">(
     name,
@@ -129,7 +135,7 @@ export function createVideoWorker(
         throw new UnrecoverableError("Invalid video job");
       const progress = async (percent: number) => {
         if (!Number.isInteger(percent) || percent < 0 || percent > 100)
-          throw Error("Progress must be 0–100");
+          throw fail("INVALID_QUEUE_CONFIG", "Progress must be 0–100");
         await job.updateProgress(percent);
       };
       await progress(0);

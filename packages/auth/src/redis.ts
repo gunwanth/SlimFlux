@@ -37,7 +37,10 @@ export function redisRateLimit({
     ) ||
     windowMs > 86400000
   )
-    throw Error("Invalid rate limits");
+    throw Object.assign(Error("Invalid rate limits"), {
+      code: "INVALID_RATE_LIMIT",
+      retryable: false,
+    });
   const hashes = new Map<string, Promise<string>>();
   async function execute(script: string, ...args: string[]) {
     let hash = hashes.get(script);

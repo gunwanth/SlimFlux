@@ -201,7 +201,11 @@ test("processVideo sliding pool avoids head-of-line stalls and drains on failure
         put: assert.fail,
       },
     }),
-    /part boom/,
+    (e) =>
+      e.code === "STORAGE_WRITE_FAILED" &&
+      e.retryable === false &&
+      e.cause.message === "part boom" &&
+      !e.message.includes("part boom"),
   );
   assert.equal(drained, true);
 });

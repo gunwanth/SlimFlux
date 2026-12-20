@@ -36,7 +36,10 @@ export function rateLimit({
     windowMs > 86400000 ||
     maxClients > 1000000
   )
-    throw Error("Invalid rate limits");
+    throw Object.assign(Error("Invalid rate limits"), {
+      code: "INVALID_RATE_LIMIT",
+      retryable: false,
+    });
   const clients = new Map<
     string,
     { end: number; requests: number; failures: number; pending: number }

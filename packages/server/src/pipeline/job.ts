@@ -2,7 +2,22 @@ import { randomUUID } from "node:crypto";
 import type { Encryption } from "../hls/encryption.js";
 import type { Storage } from "../storage/types.js";
 import type { Tools } from "../media/limits.js";
+export interface Progress {
+  stage: "probe" | "encode" | "publish" | "complete";
+  percent: number;
+  estimatedSeconds?: number;
+}
+export interface Resources {
+  threads?: number;
+  memoryBudgetMiB?: number;
+  maxBatchPixels?: number;
+}
 export interface Job extends Tools {
+  preset?: "balanced" | "quality" | "compact";
+  hardwareAcceleration?: "auto" | "off";
+  resources?: Resources;
+  requireAtomic?: boolean;
+  onProgress?: (event: Progress) => void;
   /** H.264 CRF, 18–32. */
   crf?: number;
   encoder?: "libx264" | "h264_qsv";
@@ -22,19 +37,62 @@ export function validateJob(o: Omit<Job, "input">) {
     (o.batchSize ?? 1) < 1 ||
     (o.batchSize ?? 1) > 5
   )
-    throw Error("Invalid batch size");
+    throw Object.assign(Error("Invalid batch size"), {
+      code: "INVALID_BATCH_SIZE",
+      retryable: false,
+    });
   const n = o.uploadConcurrency ?? 1;
   if (!Number.isInteger(n) || n < 1 || n > 8)
-    throw Error("Invalid upload concurrency");
+    throw Object.assign(Error("Invalid upload concurrency"), {
+      code: "INVALID_JOB",
+      retryable: false,
+    });
   if (
     o.encoder !== undefined &&
     o.encoder !== "libx264" &&
     (o.encoder !== "h264_qsv" || o.crf !== undefined)
   )
-    throw Error("Invalid encoder or CRF");
-  const crf = o.crf ?? 24;
+    throw Object.assign(Error("Invalid encoder or CRF"), {
+      code: "INVALID_JOB",
+      retryable: false,
+    });
+  if (o.requireAtomic && !o.storage.begin)
+    throw Object.assign(Error("Transactional storage required"), {
+      code: "STORAGE_TRANSACTION_REQUIRED",
+      retryable: false,
+    });
+  const { threads = 2, maxBatchPixels = Number.MAX_SAFE_INTEGER } =
+    o.resources ?? {};
+  if (
+    (o.resources?.memoryBudgetMiB !== undefined &&
+      (!Number.isSafeInteger(o.resources.memoryBudgetMiB) ||
+        o.resources.memoryBudgetMiB < 1)) ||
+    !Number.isInteger(threads) ||
+    threads < 1 ||
+    threads > 32 ||
+    !Number.isSafeInteger(maxBatchPixels) ||
+    maxBatchPixels < 1
+  )
+    throw Object.assign(Error("Invalid resource limits"), {
+      code: "INVALID_JOB",
+      retryable: false,
+    });
+  if (
+    !["quality", "compact", "balanced"].includes(o.preset ?? "balanced") ||
+    !["auto", "off"].includes(o.hardwareAcceleration ?? "off") ||
+    (o.hardwareAcceleration === "auto" && o.encoder)
+  )
+    throw Object.assign(Error("Invalid encoding options"), {
+      code: "INVALID_JOB",
+      retryable: false,
+    });
+  const crf =
+    o.crf ?? (o.preset === "quality" ? 20 : o.preset === "compact" ? 28 : 24);
   if (!Number.isInteger(crf) || crf < 18 || crf > 32)
-    throw Error("Expected CRF 18–32");
+    throw Object.assign(Error("Expected CRF 18–32"), {
+      code: "INVALID_JOB",
+      retryable: false,
+    });
   const asset = o.assetId ?? randomUUID();
   if (
     typeof asset !== "string" ||
@@ -42,6 +100,9 @@ export function validateJob(o: Omit<Job, "input">) {
       asset,
     )
   )
-    throw Error("Expected asset UUID");
+    throw Object.assign(Error("Expected asset UUID"), {
+      code: "INVALID_JOB",
+      retryable: false,
+    });
   return { asset, crf };
 }
