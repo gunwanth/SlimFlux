@@ -88,7 +88,7 @@ const worker = createVideoWorker(
       ? AbortSignal.any([signal, leaseAbort.signal])
       : leaseAbort.signal;
     const release = volume
-      ? await reserveVolume(await worker.client, {
+      ? await reserveVolume(await worker.getBackend().client, {
           ...budget,
           onLost: () => leaseAbort.abort(Error("Volume lease lost")),
         })

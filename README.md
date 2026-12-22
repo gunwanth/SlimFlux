@@ -215,8 +215,8 @@ Use the same private destination for writes and authorized reads. Every manifest
 Install the optional peers only where you use them.
 
 ```sh
-# Queue worker
-npm install bullmq@^5.81.6
+# Queue worker built from this checkout. Published alpha.2 declares BullMQ 5.
+npm install bullmq@^6.9.0 ioredis@5.11.1
 # Azure
 npm install @azure/storage-blob@^12.34.0
 # S3 or R2 with signed playback
