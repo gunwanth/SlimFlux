@@ -72,7 +72,14 @@ async function profile(job, row) {
     this.once("exit", () => {
       const ms = elapsed(start);
       if (options.args.includes("-show_streams")) row.probeMs = ms;
-      else row.encodeMs[String(options.args.at(-1)).split("/")[0]] = ms;
+      else {
+        // A single FFmpeg process can produce several playlists in one batch.
+        const heights = options.args.flatMap((arg) => {
+          const match = /^(\d+)\/index\.m3u8$/.exec(arg);
+          return match ? [match[1]] : [];
+        });
+        row.encodeMs[heights.join("+")] = ms;
+      }
     });
     return spawn.call(this, options);
   };
@@ -176,7 +183,10 @@ try {
     row.processMs = elapsed(t);
     row.writeMs = Math.round(writeMs);
     row.ffmpegMs = Object.values(row.encodeMs).reduce((a, b) => a + b, 0);
-    assert.equal(Object.keys(row.encodeMs).length, result.levels.length);
+    assert.deepEqual(
+      Object.keys(row.encodeMs).flatMap((batch) => batch.split("+")).sort(),
+      result.levels.map((level) => String(level.height)).sort(),
+    );
     assert.ok(row.probeMs >= 0);
     row.otherMs = row.processMs - row.ffmpegMs - row.probeMs - row.writeMs;
     row.duration = result.meta.duration;

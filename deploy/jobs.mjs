@@ -77,7 +77,7 @@ try {
     await q.enqueue(asset);
     assert.deepEqual(await q.status(asset), status);
     const load = await q.load(true);
-    const client = await q.queue.client;
+    const client = await q.queue.getBackend().client;
     const key = q.queue.toKey("load-snapshot");
     assert.deepEqual(JSON.parse(await client.get(key)), load);
     assert.deepEqual(await q.load(), load);

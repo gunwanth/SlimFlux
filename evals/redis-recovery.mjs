@@ -296,7 +296,7 @@ try {
   phase = "restart from AOF";
   const pending = Array.from({ length: 100 }, () => randomUUID());
   await Promise.all(pending.map((id) => q.enqueue(id)));
-  const writer = await q.queue.client;
+  const writer = await q.queue.getBackend().client;
   const synced = await writer.call("WAITAOF", "1", "0", "10000");
   assert.equal(synced[0], 1);
   await close(q);
@@ -317,7 +317,7 @@ try {
   );
   const extra = randomUUID();
   await after.enqueue(extra);
-  const redis = await after.queue.client;
+  const redis = await after.queue.getBackend().client;
   assert.equal(await redis.call("WAIT", "1", "10000"), 1);
   const loss = Date.now();
   await stop(restarted.child);
@@ -376,7 +376,7 @@ try {
   const batch = Array.from({ length: 100 }, () => randomUUID());
   await Promise.all(batch.map((id) => automatic.enqueue(id)));
   assert.equal(
-    await (await automatic.queue.client).call("WAIT", "1", "10000"),
+    await (await automatic.queue.getBackend().client).call("WAIT", "1", "10000"),
     1,
   );
   phase = "Sentinel active worker";

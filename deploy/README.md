@@ -36,7 +36,7 @@ Output lives under `$MEDIA_ROOT/output/{assetId}` (defaults to `/data/output/{as
 
 For private reads, mount the worker output directory read-only in the application and use [localPlayback](../packages/auth/README.md) from `@slimflux/video-auth/local`. Run `node tests/worker-private.mjs <output-dir> <asset-uuid>` from a built workspace with access to that directory. The script uses its own temporary viewer identity, checks anonymous and revoked requests and decrypts each segment without starting an HTTP listener. It expects the worker's default relative key URLs.
 
-Install the server package and `bullmq@^5.81.6` in your server application. Connect the producer to the same Redis instance and queue as the worker (matching `REDIS_HOST` / `REDIS_SENTINELS`).
+For this checkout, install the matching server build with `bullmq@^6.9.0` and `ioredis@5.11.1`. Published alpha.2 still declares BullMQ 5. Connect the producer to the same Redis instance and queue as the worker (matching `REDIS_HOST` / `REDIS_SENTINELS`).
 
 ```js
 import { createVideoQueue } from '@slimflux/video-server/queue'

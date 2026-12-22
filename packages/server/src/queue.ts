@@ -72,7 +72,7 @@ export function createVideoQueue({
     },
     // A short shared snapshot bounds Redis polling from multiple dashboards.
     async load(fresh = false): Promise<Record<string, number>> {
-      const client = await queue.client;
+      const client = await queue.getBackend().client;
       const key = queue.toKey("load-snapshot");
       const cached = fresh ? null : await client.get(key);
       if (cached) return JSON.parse(cached);

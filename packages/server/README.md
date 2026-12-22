@@ -48,7 +48,7 @@ Save `result.assetId`. `result.manifest` is the object key `<assetId>/master.m3u
 | `@slimflux/video-server` | `processVideo`, `processUpload`, `appendUpload`, `uploadStatus`, `local`, `contentType`, `probe`, `ladder`, `doctor`, `mediaTools`, `DEFAULT_MAX_BYTES` | Local disk and executable FFmpeg tools for processing |
 | `@slimflux/video-server/azure` | `azure` | `@azure/storage-blob@^12.34.0` and a writable container |
 | `@slimflux/video-server/s3` | `s3`, `r2` | `@aws-sdk/client-s3@^3.1191.0` and bucket credentials |
-| `@slimflux/video-server/queue` | `createVideoQueue`, `createVideoWorker` | `bullmq@^5.81.6` and a reachable Redis instance |
+| `@slimflux/video-server/queue` | `createVideoQueue`, `createVideoWorker` | This checkout requires `bullmq@^6.9.0`, `ioredis@5.11.1` for the default driver, and a reachable Redis instance. Published alpha.2 declares BullMQ 5. |
 
 CommonJS example `const { probe } = require('@slimflux/video-server')`. Root types include `Job`, `UploadJob`, `ProcessResult`, `MediaMetadata`, `Storage`, `Tools`, `Encryption`. Queue types include `QueueConfig`, `VideoTask`, `VideoResult`, `Processor`.
 

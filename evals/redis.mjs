@@ -28,13 +28,13 @@ queue.queue.on("error", () => {});
 const result = {};
 let worker;
 try {
-  const client = await queue.queue.client;
+  const client = await queue.queue.getBackend().client;
   const other = createVideoQueue(config);
   other.queue.on("error", () => {});
   try {
     Object.assign(
       result,
-      await checkLimiter(client, await other.queue.client, name),
+      await checkLimiter(client, await other.queue.getBackend().client, name),
     );
   } finally {
     await other.close();
