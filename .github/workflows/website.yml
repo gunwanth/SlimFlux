@@ -1,0 +1,57 @@
+name: Refresh SlimFlux website
+on:
+  release:
+    types: [published, edited, unpublished, deleted]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: slimflux-website
+  cancel-in-progress: true
+
+jobs:
+  refresh:
+    if: github.event_name == 'workflow_dispatch' || !github.event.release.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check published packages and notify the website host
+        env:
+          DEPLOY_HOOK: ${{ secrets.SLIMFLUX_SITE_DEPLOY_HOOK }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          ACTION: ${{ github.event.action }}
+        shell: bash
+        run: |
+          node --input-type=module <<'JS'
+          import { setTimeout as wait } from 'node:timers/promises';
+          const { DEPLOY_HOOK, RELEASE_TAG, ACTION } = process.env;
+          if (!DEPLOY_HOOK) {
+            console.log('Website host not connected. Skipping deployment.');
+            process.exit(0);
+          }
+          if (new URL(DEPLOY_HOOK).protocol !== 'https:') throw Error('Deploy hook must use HTTPS');
+          if (['published', 'edited'].includes(ACTION)) {
+            if (!/^v\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(RELEASE_TAG)) process.exit(0);
+            const version = RELEASE_TAG.slice(1);
+            const packages = ['video-server', 'video-auth', 'video-playback'];
+            for (let attempt = 0; attempt < 15; attempt++) {
+              const ready = await Promise.all(packages.map(async name => {
+                const response = await fetch('https://registry.npmjs.org/@slimflux%2f' + name + '/' + version,
+                  { signal: AbortSignal.timeout(10000) });
+                if (!response.ok) return false;
+                const info = await response.json();
+                return info.version === version && info.name === '@slimflux/' + name;
+              }));
+              if (ready.every(Boolean)) break;
+              if (attempt === 14) throw Error('npm publication incomplete. Rerun after publishing all packages.');
+              await wait(60000);
+            }
+          }
+          const result = await fetch(DEPLOY_HOOK, {
+            method: 'POST', redirect: 'error', signal: AbortSignal.timeout(30000)
+          });
+          if (!result.ok) throw Error('Deployment request failed with HTTP ' + result.status);
+          console.log('Website build requested.');
+          JS
