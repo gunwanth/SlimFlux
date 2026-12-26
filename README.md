@@ -1,5 +1,7 @@
 # SlimFlux
 
+[Website](https://slimflux.slimflux.workers.dev/) · [Documentation](https://slimflux.slimflux.workers.dev/docs/) · [Release notes](https://slimflux.slimflux.workers.dev/releases/)
+
 **Private adaptive video for TypeScript and JavaScript applications**
 
 [![SDK version](https://img.shields.io/badge/SDK-0.1.0--alpha.2-087f6a)](packages/server/package.json)
