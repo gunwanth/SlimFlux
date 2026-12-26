@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { pinnedCli } from "./release-cli.mjs";
 import { verifiedArchives } from "./release-artifact.mjs";
@@ -31,7 +31,7 @@ export function planRelease({ refType, refName, dryRun = true, index } = {}) {
       integrity,
       args: [
         "publish",
-        file,
+        resolve(file),
         "--tag",
         catalog.tag,
         "--access",

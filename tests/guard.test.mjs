@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import {
   inspectText,
   manifest,
@@ -119,7 +120,7 @@ test("planRelease enforces matching release tags and alpha dist-tag", () => {
   assert.equal(dry.steps.length, 3);
   assert.deepEqual(dry.steps[0].args, [
     "publish",
-    "slimflux-video-auth-0.1.0-alpha.0.tgz",
+    resolve("slimflux-video-auth-0.1.0-alpha.0.tgz"),
     "--tag",
     "alpha",
     "--access",
@@ -133,6 +134,23 @@ test("planRelease enforces matching release tags and alpha dist-tag", () => {
     index,
   });
   assert.ok(live.steps.every((s) => s.args.includes("--provenance")));
+  const sealedIndex = {
+    ...index,
+    packages: Object.fromEntries(
+      Object.entries(index.packages).map(([name, archive]) => [
+        name,
+        { ...archive, file: "release-archives/" + archive.file },
+      ]),
+    ),
+  };
+  const sealed = planRelease({
+    refType: "tag",
+    refName: "v0.1.0-alpha.0",
+    dryRun: false,
+    index: sealedIndex,
+  });
+  for (const step of sealed.steps)
+    assert.equal(step.args[1], resolve(step.file));
   for (const refType of [undefined, "branch"])
     assert.throws(
       () => planRelease({ index, dryRun: false, refType }),
