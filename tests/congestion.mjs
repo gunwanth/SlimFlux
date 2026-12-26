@@ -20,6 +20,7 @@ const ff = (args) =>
   );
 const matrix = process.argv.includes("--matrix");
 const policy = process.argv.includes("--policy");
+const playbackOnly = process.argv.includes("--playback-only");
 const report = { policy, runs: [] };
 let app, browser;
 async function save() {
@@ -385,16 +386,17 @@ try {
   }
   await browser.close();
   browser = null;
-  await inspect();
+  if (!playbackOnly) await inspect();
   if (process.argv.includes("--require-two-segments"))
     assert(
       report.runs.every((r) => r.summary?.twoSegments.displayed),
       "Visible ABR downgrade exceeded two 4s segments",
     );
-  assert.ok(
-    report.media.sourceFrames > 0 &&
-      report.media.levels.every((l) => l.frames === report.media.sourceFrames),
-  );
+  if (!playbackOnly)
+    assert.ok(
+      report.media.sourceFrames > 0 &&
+        report.media.levels.every((l) => l.frames === report.media.sourceFrames),
+    );
   assert.ok(
     report.runs.every(
       (t) => t.auto && !t.errors.length && t.summary?.down.display,

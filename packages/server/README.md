@@ -1,6 +1,6 @@
 # @slimflux/video-server
 
-**0.1.0-alpha.2** · Encode a file or raw stream as adaptive HLS. Run the Node worker with private writable storage.
+**0.1.0-alpha.3** · Encode a file or raw stream as adaptive HLS. Run the Node worker with private writable storage.
 
 [Inputs](#choose-an-input) · [Encoding](#encoding-and-limits) · [Storage](#storage-adapters) · [Encryption](#encrypt-private-video) · [Queue](#background-jobs)
 
@@ -48,13 +48,15 @@ Save `result.assetId`. `result.manifest` is the object key `<assetId>/master.m3u
 | `@slimflux/video-server` | `processVideo`, `processUpload`, `appendUpload`, `uploadStatus`, `local`, `contentType`, `probe`, `ladder`, `doctor`, `mediaTools`, `DEFAULT_MAX_BYTES` | Local disk and executable FFmpeg tools for processing |
 | `@slimflux/video-server/azure` | `azure` | `@azure/storage-blob@^12.34.0` and a writable container |
 | `@slimflux/video-server/s3` | `s3`, `r2` | `@aws-sdk/client-s3@^3.1191.0` and bucket credentials |
-| `@slimflux/video-server/queue` | `createVideoQueue`, `createVideoWorker` | This checkout requires `bullmq@^6.9.0`, `ioredis@5.11.1` for the default driver, and a reachable Redis instance. Published alpha.2 declares BullMQ 5. |
+| `@slimflux/video-server/queue` | `createVideoQueue`, `createVideoWorker` | Requires `bullmq@^6.9.0`, `ioredis@5.11.1` for the default driver, and a reachable Redis instance. |
 
 CommonJS example `const { probe } = require('@slimflux/video-server')`. Root types include `Job`, `UploadJob`, `ProcessResult`, `MediaMetadata`, `Storage`, `Tools`, `Encryption`. Queue types include `QueueConfig`, `VideoTask`, `VideoResult`, `Processor`.
 
 ## Choose an input
 
 Use `processVideo` for local files. For uploads, authorize first. Pass the raw file stream (extract it from multipart), its optional byte length and an optional `AbortSignal` to `processUpload`. This handler accepts a Node HTTP request.
+
+`processUpload` returns after publication. For an HTTP 202 with the asset UUID as soon as intake and enqueue complete, use the [background upload integration](https://github.com/gunwanth/SlimFlux/blob/main/deploy/README.md#return-the-asset-uuid-before-encoding). It keeps transfer progress and worker progress separate.
 
 ```js
 import { local, processUpload } from '@slimflux/video-server'
@@ -100,7 +102,8 @@ Targets are 240p, 360p, 480p, 720p and 1080p, capped by the source and 1920×108
 | `limits.maxSeconds` / `limits.maxPixels` | 21,600 / 35,389,440 | Maximum duration and pixels per input frame |
 | `encoder` / `crf` | `libx264` / 24 | CRF 18–32. Lower values favor quality. For Intel Quick Sync select `h264_qsv` and omit `crf`. |
 | `batchSize` | auto | 1–5 renditions per decode. CPU and estimated memory guide automatic batching. Set `resources.memoryBudgetMiB` consistently across jobs in a process. |
-| `uploadConcurrency` | 1 | 1–8 concurrent uploads |
+| `uploadConcurrency` | 3 for parallel stores, otherwise 1 | 1–8 concurrent object writes |
+| `storageTimeoutMs` | 120000 for parallel stores, otherwise unset | Per-write cancellation deadline. Adapters must honor the signal. |
 | `stagingRoot` | OS temp directory | Use an existing writable private directory. Reserve extra free bytes with `diskHeadroom` for uploads. |
 
 `doctor()` checks the binaries. `mediaTools()` resolves explicit `ffmpeg` and `ffprobe` paths first, then `FFMPEG_PATH` and `FFPROBE_PATH`, then packaged tools. Install optional dependencies for the target OS and CPU. Run FFmpeg with limited permissions.

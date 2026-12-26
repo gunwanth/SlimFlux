@@ -4,6 +4,7 @@ import { randomUUID, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import {
   mkdir,
+  access,
   mkdtemp,
   rm,
   writeFile,
@@ -12,6 +13,8 @@ import {
   stat,
 } from "node:fs/promises";
 import { createServer } from "node:net";
+import { createReadStream } from "node:fs";
+import { enqueueReceivedUpload, receiveAndQueue } from "../deploy/upload.mjs";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import Redis from "ioredis";
@@ -166,6 +169,80 @@ const result = ({ assetId }) => ({
   heights: [240],
   manifest: assetId + "/master.m3u8",
 });
+async function rapidUpload(media, port, startMedia) {
+  phase = "rapid upload";
+  const source = join(root, "rapid-source.mp4");
+  const assetId = randomUUID();
+  execFileSync(
+    mediaTools().ffmpeg,
+    [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc2=size=640x360:rate=30",
+      "-t",
+      "9",
+      "-c:v",
+      "libx264",
+      "-threads",
+      "2",
+      "-preset",
+      "ultrafast",
+      source,
+    ],
+    { windowsHide: true },
+  );
+  const jobs = createVideoQueue({ connection: config(port).connection });
+  connections.add(jobs);
+  const totalBytes = (await stat(source)).size;
+  const rootInput = join(media, "input");
+  const received = [];
+  const before = performance.now();
+  const receipt = await receiveAndQueue({
+    root: rootInput,
+    assetId,
+    totalBytes,
+    body: createReadStream(source),
+    enqueue: jobs.enqueue,
+    onUploadProgress: (event) => received.push(event.receivedBytes),
+  });
+  const acknowledgeMs = Math.round(performance.now() - before);
+  assert.deepEqual(receipt, { assetId, receivedBytes: totalBytes });
+  assert.equal(received.at(-1), totalBytes);
+  assert.equal((await jobs.status(assetId)).state, "waiting");
+  await assert.rejects(access(join(media, "output", assetId)));
+  await enqueueReceivedUpload({
+    root: rootInput,
+    assetId,
+    enqueue: jobs.enqueue,
+  });
+  assert.equal(await jobs.queue.getWaitingCount(), 1);
+  const encoder = startMedia();
+  const processing = [];
+  const start = performance.now();
+  await until(async () => {
+    const job = await jobs.status(assetId);
+    if (job.state === "active") processing.push(job.progress);
+    if (job.state !== "completed") return false;
+    assert.equal(job.progress, 100);
+    assert.equal(job.result.manifest, assetId + "/master.m3u8");
+    await access(join(media, "output", assetId, "media", "master.m3u8"));
+    report.rapidUploadTimings = {
+      acknowledgeMs,
+      bytes: totalBytes,
+      processingMs: Math.round(performance.now() - start),
+      progress: [...new Set(processing)],
+      storedBytes: job.result.compression.outputBytes,
+    };
+    return true;
+  });
+  assert(processing.some((percent) => percent > 0 && percent < 100));
+  await close(jobs);
+  await stop(encoder);
+  await save("rapidUpload");
+}
 try {
   const port = await freePort();
   const primary = await launch("primary", port);
@@ -247,6 +324,7 @@ try {
   await close(jobs);
   await stop(replay);
   await save("encryptedReplayWithoutSource");
+  await rapidUpload(media, port, startMedia);
   phase = "worker death";
   const q = queue(port),
     job = randomUUID();
@@ -376,7 +454,9 @@ try {
   const batch = Array.from({ length: 100 }, () => randomUUID());
   await Promise.all(batch.map((id) => automatic.enqueue(id)));
   assert.equal(
-    await (await automatic.queue.getBackend().client).call("WAIT", "1", "10000"),
+    await (
+      await automatic.queue.getBackend().client
+    ).call("WAIT", "1", "10000"),
     1,
   );
   phase = "Sentinel active worker";
@@ -416,7 +496,10 @@ try {
   await automatic.enqueue(post);
   report.producerReconnectMs = Date.now() - promotedAt;
   phase = "Sentinel consumer";
-  await until(async () => (await automatic.load(true)).completed === 101, 60000);
+  await until(
+    async () => (await automatic.load(true)).completed === 101,
+    60000,
+  );
   assert.deepEqual(done, new Set([...batch, post]));
   report.sentinelJobs = done.size;
   await close(autoWorker);

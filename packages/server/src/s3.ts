@@ -25,6 +25,7 @@ export function s3(
   )
     throw fail("INVALID_STORAGE_CONFIG", "Invalid part concurrency");
   return {
+    parallelWrites: true,
     async put(Key, file, ContentType, abortSignal) {
       abortSignal?.throwIfAborted();
       const [
@@ -121,6 +122,7 @@ export function r2(
   };
   let storage: Promise<Storage> | undefined;
   return {
+    parallelWrites: true,
     async put(...args) {
       storage ??= loadS3().then(({ S3Client }) =>
         s3(new S3Client(config), bucket),

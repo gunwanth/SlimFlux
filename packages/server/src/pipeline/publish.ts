@@ -62,18 +62,28 @@ export async function publish(
   let outputBytes = 0,
     objects = 0;
   let slot: ReturnType<typeof admit> | undefined;
-  const put = async (name: string, known?: number) => {
+  const timeout =
+    o.storageTimeoutMs ?? (o.storage.parallelWrites ? 120000 : undefined);
+  const parallel = o.uploadConcurrency ?? (o.storage.parallelWrites ? 3 : 1);
+  const put = async (name: string, known?: number, parent = o.signal) => {
     const size = known ?? (await stat(join(temp, name))).size;
-    o.signal?.throwIfAborted();
+    parent?.throwIfAborted();
+    const deadline = timeout ? AbortSignal.timeout(timeout) : undefined;
+    const signal =
+      deadline && parent
+        ? AbortSignal.any([deadline, parent])
+        : (deadline ?? parent);
     try {
       await (tx?.store ?? o.storage).put(
         asset + "/" + name,
         join(temp, name),
         contentType(name),
-        o.signal,
+        signal,
       );
     } catch (cause) {
-      o.signal?.throwIfAborted();
+      parent?.throwIfAborted();
+      if (deadline?.aborted)
+        throw fail("STORAGE_TIMEOUT", "Storage write timed out", false, cause);
       throw Object.assign(Error("Storage write failed", { cause }), {
         code: "STORAGE_WRITE_FAILED",
         retryable: false,
@@ -94,8 +104,9 @@ export async function publish(
       const group = levels.slice(i, i + batch);
       while (group.reduce((s, l) => s + l.width * l.height, 0) > budget)
         group.pop();
-      const tick = (part: number) =>
-        report("encode", 1 + (96 * (i + group.length * part)) / levels.length);
+      const base = 1 + (96 * i) / levels.length;
+      const span = (96 * group.length) / levels.length;
+      const tick = (part: number) => report("encode", base + span * 0.8 * part);
       tick(0);
       async function transcode() {
         for (const l of group) await mkdir(join(temp, String(l.height)));
@@ -127,7 +138,17 @@ export async function publish(
       }
       tick(1);
       i += group.length;
-      for (const level of group) {
+      if (i === levels.length) {
+        slot?.release();
+        slot = undefined;
+      }
+      for (const [index, level] of group.entries()) {
+        const progress = (part: number) =>
+          report(
+            "publish",
+            base + span * (0.8 + (0.2 * (index + part)) / group.length),
+          );
+        progress(0.1);
         const { height: h, width: w } = level;
         const dir = join(temp, String(h));
 
@@ -144,10 +165,22 @@ export async function publish(
         else if (list !== raw) await writeFile(path, list);
         const rates = await variantRates(dir, list);
         const files = (await readdir(dir)).filter((f) => f !== "index.m3u8");
-        await runPool(files, o.uploadConcurrency ?? 1, (f) =>
-          put(h + "/" + f, rates.bytes.get(f)),
-        );
+        let written = 0;
+        const variant = new AbortController();
+        const signal = o.signal
+          ? AbortSignal.any([o.signal, variant.signal])
+          : variant.signal;
+        await runPool(files, parallel, async (f) => {
+          try {
+            await put(h + "/" + f, rates.bytes.get(f), signal);
+          } catch (error) {
+            variant.abort(error);
+            throw error;
+          }
+          progress(0.1 + (0.9 * ++written) / (files.length + 1));
+        });
         await put(h + "/index.m3u8");
+        progress(1);
         await rm(dir, { recursive: true, force: true });
         master +=
           "#EXT-X-STREAM-INF:BANDWIDTH=" +
@@ -171,6 +204,7 @@ export async function publish(
     await put("master.m3u8");
     if (tx) o.signal?.throwIfAborted();
     try {
+      report("publish", 99);
       await tx?.commit();
     } catch (cause) {
       throw Object.assign(Error("Storage commit failed", { cause }), {
@@ -178,7 +212,6 @@ export async function publish(
         retryable: false,
       });
     }
-    report("complete", 100);
     return {
       assetId: asset,
       compression: {
