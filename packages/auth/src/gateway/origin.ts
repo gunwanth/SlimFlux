@@ -34,11 +34,25 @@ export function signedPlayback(
               code: "INVALID_SIGNED_ORIGIN",
               retryable: false,
             });
-          const response = await transport(url, {
-            redirect: "error",
-            cache: "no-store",
-            signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
-          });
+          const deadline = AbortSignal.any([
+            signal,
+            AbortSignal.timeout(30000),
+          ]);
+          const get = (retry = false) =>
+            transport(url, {
+              redirect: "error",
+              cache: "no-store",
+              signal: deadline,
+              ...(retry && { headers: { "Cache-Control": "no-cache" } }),
+            });
+          let response = await get();
+          // A 304 has no media body. Reuse the signed URL and original deadline once.
+          if (
+            response.status === 304 &&
+            !deadline.aborted &&
+            Date.now() < viewer.expiresAt
+          )
+            response = await get(true);
           if (response.status !== 200 || Date.now() >= viewer.expiresAt) {
             await response.body?.cancel();
             return new Response(null, {
@@ -59,11 +73,17 @@ export function signedPlayback(
             headers: { "Content-Type": type },
           });
         };
-        const result =
+        let result =
           policy.segments &&
           (object.endsWith(".m4s") || object.endsWith("/init.mp4"))
             ? await policy.segments(object, load)
             : await load();
+        if (
+          result.status === 304 &&
+          !signal.aborted &&
+          Date.now() < viewer.expiresAt
+        )
+          result = await load();
         if (Date.now() >= viewer.expiresAt || signal.aborted) {
           await result.body?.cancel();
           return new Response(null, { status: 403 });

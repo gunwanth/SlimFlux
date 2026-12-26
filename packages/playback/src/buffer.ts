@@ -1,4 +1,12 @@
 import type { BufferSignal, PlayerOptions } from "./types.js";
+export function bufferedEnd(video: HTMLVideoElement, pad = 0) {
+  const position = video.currentTime;
+  const ranges = video.buffered;
+  for (let i = 0; i < ranges.length; i++)
+    if (ranges.start(i) <= position + pad && position <= ranges.end(i))
+      return ranges.end(i);
+  return position;
+}
 export function observeBuffer(
   video: HTMLVideoElement,
   options: PlayerOptions,
@@ -33,12 +41,7 @@ export function observeBuffer(
     if (options.onMetrics) metrics(state, waitMs);
     if (!options.onBuffer) return;
     const position = video.currentTime;
-    const ranges = video.buffered;
-    let bufferedSeconds = 0;
-    for (let i = 0; i < ranges.length; i++) {
-      if (ranges.start(i) <= position && position <= ranges.end(i))
-        bufferedSeconds = ranges.end(i) - position;
-    }
+    const bufferedSeconds = Math.max(0, bufferedEnd(video) - position);
     options.onBuffer({
       state,
       position,

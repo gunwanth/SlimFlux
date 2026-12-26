@@ -50,6 +50,24 @@ export function createVideoQueue({
       removeOnFail: { age: 604800, count: 500 },
     },
   });
+  async function readStatus(assetId: string) {
+    let job = await queue.getJob(assetId);
+    if (!job) return null;
+    const state = await job.getState();
+    // A worker can finish between the two Redis reads.
+    if (state === "completed" && job.returnvalue == null) {
+      job = await queue.getJob(assetId);
+      if (!job) return null;
+    }
+    return {
+      assetId,
+      state,
+      progress: job.progress,
+      attempts: job.attemptsMade,
+      result: state === "completed" ? job.returnvalue : undefined,
+    };
+  }
+  const pending = new Map<string, ReturnType<typeof readStatus>>();
   return {
     queue,
     async enqueue(assetId: string) {
@@ -59,16 +77,15 @@ export function createVideoQueue({
     },
     async status(assetId: string) {
       validate(assetId);
-      const job = await queue.getJob(assetId);
-      if (!job) return null;
-      const state = await job.getState();
-      return {
-        assetId,
-        state,
-        progress: job.progress,
-        attempts: job.attemptsMade,
-        result: state === "completed" ? job.returnvalue : undefined,
-      };
+      const active = pending.get(assetId);
+      if (active) return active;
+      const task = readStatus(assetId);
+      pending.set(assetId, task);
+      try {
+        return await task;
+      } finally {
+        pending.delete(assetId);
+      }
     },
     // A short shared snapshot bounds Redis polling from multiple dashboards.
     async load(fresh = false): Promise<Record<string, number>> {

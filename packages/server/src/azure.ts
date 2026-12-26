@@ -17,6 +17,7 @@ export function azure(
   )
     throw fail("INVALID_STORAGE_CONFIG", "Invalid block concurrency");
   return {
+    parallelWrites: true,
     async put(name, file, type, abortSignal) {
       const { createHash } = await (cryptoMod ??= import("node:crypto"));
       const client = container.getBlockBlobClient(name);

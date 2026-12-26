@@ -24,6 +24,8 @@ export interface Job extends Tools {
   /** Renditions per decode (1–5). */
   batchSize?: number;
   uploadConcurrency?: number;
+  /** Per-object deadline. Custom adapters must honor the abort signal. */
+  storageTimeoutMs?: number;
   stagingRoot?: string;
   onPlan?: (count: number) => void;
   input: string;
@@ -39,6 +41,15 @@ export function validateJob(o: Omit<Job, "input">) {
   )
     throw Object.assign(Error("Invalid batch size"), {
       code: "INVALID_BATCH_SIZE",
+      retryable: false,
+    });
+  const timeout = o.storageTimeoutMs;
+  if (
+    timeout !== undefined &&
+    (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > 2147483647)
+  )
+    throw Object.assign(Error("Invalid storage timeout"), {
+      code: "INVALID_JOB",
       retryable: false,
     });
   const n = o.uploadConcurrency ?? 1;
