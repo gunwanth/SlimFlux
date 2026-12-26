@@ -1,6 +1,6 @@
 # @slimflux/video-auth
 
-**0.1.0-alpha.2** · Authorize private HLS playback from the first playlist request through the last fragment and AES key. Your application authenticates users and decides who can watch each asset. SlimFlux issues short-lived sessions and checks them on each request.
+**0.1.0-alpha.3** · Authorize private HLS playback from the first playlist request through the last fragment and AES key. Your application authenticates users and decides who can watch each asset. SlimFlux issues short-lived sessions and checks them on each request.
 
 [Entry points](#entry-points) · [HTTP routes](#http-routes) · [Sessions](#issue-and-verify-tokens) · [Rate limits](#rate-limits) · [Cloud storage](#private-cloud-storage)
 

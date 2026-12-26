@@ -13,6 +13,13 @@ import {
   lstat,
 } from "node:fs/promises";
 import { join } from "node:path";
+import { constants, setPriority } from "node:os";
+
+const threads = Number(process.env.SLIMFLUX_FFMPEG_THREADS ?? 1);
+if (!Number.isInteger(threads) || threads < 1 || threads > 32)
+  throw Error("Invalid SLIMFLUX_FFMPEG_THREADS");
+// Keep encoding behind the HTTP and browser processes on shared hosts.
+setPriority(constants.priority.PRIORITY_LOW);
 const root = process.env.MEDIA_ROOT || "/data";
 const output = join(root, "output");
 const limits = {
@@ -97,15 +104,23 @@ const worker = createVideoWorker(
     try {
       stage = await mkdtemp(join(output, ".processing-"));
       const disk = local(stage);
-      let completed = 0;
-      let count = 1;
       await progress(5);
+      let last = 5;
+      let updates = Promise.resolve();
+      const notify = ({ percent }) => {
+        const next = 5 + Math.floor(percent * 0.9);
+        if (next - last < 3 && next !== 95) return;
+        if (next <= last) return;
+        last = next;
+        updates = updates
+          .then(() => progress(next))
+          .catch(() => metrics("redis_error"));
+      };
       const video = await processVideo({
         limits,
         stagingRoot: volume ? stage : undefined,
-        onPlan(n) {
-          count = n;
-        },
+        onProgress: notify,
+        resources: { threads },
         batchSize: Number(process.env.SLIMFLUX_BATCH_SIZE ?? 1),
         ...(encoder === "h264_qsv" ? { encoder } : { crf }),
         assetId,
@@ -115,8 +130,6 @@ const worker = createVideoWorker(
           async put(key, file, type, s) {
             const relative = key.slice(assetId.length + 1);
             await disk.put("media/" + relative, file, type, s);
-            if (relative.endsWith("/index.m3u8"))
-              await progress(5 + Math.floor((90 * ++completed) / count));
           },
         },
         encryption: {
@@ -136,7 +149,7 @@ const worker = createVideoWorker(
             }
           },
         },
-      });
+      }).finally(() => updates);
       const result = {
         compression: video.compression,
         manifest: video.manifest,

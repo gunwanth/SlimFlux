@@ -2,9 +2,7 @@ node_modules/
 dist/
 *.tgz
 .vod/
-.env
 .env.media
-.env.*
 !.env.example
 results/
 archive/
@@ -24,3 +22,4 @@ Thumbs.db
 
 /output/
 /tmp/
+config.bat

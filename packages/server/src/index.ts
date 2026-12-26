@@ -135,6 +135,12 @@ export async function probe(
     return parseMetadata(stdout, file.size, policy);
   } catch (cause) {
     o.signal?.throwIfAborted();
+    if (
+      cause instanceof Error &&
+      "code" in cause &&
+      (cause.code === "INVALID_MEDIA" || cause.code === "MEDIA_LIMIT_EXCEEDED")
+    )
+      throw cause;
     throw Object.assign(Error("Media probe failed", { cause }), {
       code: "PROBE_FAILED",
       retryable: false,
@@ -202,7 +208,7 @@ export async function processVideo(o: Job): Promise<ProcessResult> {
       o.signal?.throwIfAborted();
     }
   }
-  return publish(
+  const result = await publish(
     o,
     asset,
     crf,
@@ -249,6 +255,8 @@ export async function processVideo(o: Job): Promise<ProcessResult> {
       }
     },
   );
+  report("complete", 100);
+  return result;
 }
 /** Raw stream after auth. */
 export function processUpload(o: UploadJob): Promise<ProcessResult> {

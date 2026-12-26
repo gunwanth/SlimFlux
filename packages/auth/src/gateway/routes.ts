@@ -41,8 +41,15 @@ export async function authorizeMedia(
   url.search = "";
   const response = await serve(url, viewer);
   const headers = new Headers(response.headers);
+  headers.delete("etag");
+  headers.delete("last-modified");
   headers.set("Cache-Control", "private, no-store");
-  return new Response(response.body, { status: response.status, headers });
+  return response.status === 304
+    ? new Response(null, {
+        status: 502,
+        headers: { "Cache-Control": "private, no-store" },
+      })
+    : new Response(response.body, { status: response.status, headers });
 }
 
 // Mount behind a trusted HTTPS origin. The application owns identity and ACLs.

@@ -1,6 +1,6 @@
 {
   "name": "@slimflux/video-auth",
-  "version": "0.1.0-alpha.2",
+  "version": "0.1.0-alpha.3",
   "type": "module",
   "sideEffects": false,
   "files": [
@@ -73,7 +73,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "tsup --config ../../tsup.config.ts"
+    "build": "node init && tsup --config ../../tsup.config.ts"
   },
   "peerDependencies": {
     "@azure/storage-blob": "^12.34.0",

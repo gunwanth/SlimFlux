@@ -75,7 +75,11 @@ export function parseMetadata(
   const v = streams.find(
     (s) => s.codec_type === "video" && !s.disposition?.attached_pic,
   );
-  const duration = Number(format.duration ?? v?.duration);
+  const containerDuration = Number(format.duration);
+  const duration =
+    Number.isFinite(containerDuration) && containerDuration > 0
+      ? containerDuration
+      : Number(v?.duration);
   if (
     !v ||
     !Number.isFinite(duration) ||
@@ -92,7 +96,12 @@ export function parseMetadata(
     const n = Number(raw);
     return Number.isFinite(n) && n >= 0 ? n : undefined;
   };
-  const [num, den] = (v.avg_frame_rate ?? "").split("/").map(Number);
+  const rate = (value?: string) => {
+    const [n, d] = (value ?? "").split("/").map(Number);
+    return n > 0 && d > 0 && Number.isFinite(n / d) && n / d > 0
+      ? n / d
+      : undefined;
+  };
   const streamInfo = (s: Stream): StreamInfo => ({
     index: s.index,
     codec: s.codec_name,
@@ -122,7 +131,7 @@ export function parseMetadata(
       frameCount: numeric(v.nb_frames),
       averageRate: v.avg_frame_rate,
       nominalRate: v.r_frame_rate,
-      fps: den > 0 && num > 0 ? num / den : undefined,
+      fps: rate(v.avg_frame_rate) ?? rate(v.r_frame_rate),
     },
     sizeBytes,
     bitRate: numeric(format.bit_rate),

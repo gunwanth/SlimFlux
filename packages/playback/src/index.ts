@@ -1,5 +1,5 @@
 import type { Session, PlayerOptions, PlaybackEngine } from "./types.js";
-import { observeBuffer } from "./buffer.js";
+import { bufferedEnd, observeBuffer } from "./buffer.js";
 import { sessionPolicy } from "./session.js";
 export type {
   Session,
@@ -181,56 +181,93 @@ export async function mount(video: HTMLVideoElement, options: PlayerOptions) {
         }
         hls = new Hls({
           ...config,
-          maxBufferLength: buffer,
-          maxMaxBufferLength: buffer,
+          maxBufferLength: options.bufferSeconds ?? 4,
+          maxMaxBufferLength: options.bufferSeconds ?? 4,
           xhrSetup(xhr, url) {
             validateUrl(url);
             xhr.withCredentials = true;
           },
         });
-        // Detect a severe throughput drop while the current fragment is still loading.
-        if (abr?.strategy === "conservative") {
-          let check: ReturnType<typeof setInterval>;
-          hls.on(Hls.Events.DESTROYING, () => clearInterval(check));
-          hls.on(Hls.Events.FRAG_LOADING, (_, { frag }) => {
-            if (frag.type !== "main") return;
-            clearInterval(check);
-            if (frag.level < 1 || frag.sn === "initSegment") return;
-            const started = performance.now();
-            check = setInterval(() => {
-              const s = frag.stats;
-              if (
-                closed ||
-                !hls?.autoLevelEnabled ||
-                s.aborted ||
-                s.loading.end
-              ) {
-                clearInterval(check);
-                return;
+        const E = Hls.Events;
+        const align = (d?: import("hls.js").LevelDetails) => {
+          const e = bufferedEnd(video, 0.1),
+            a = d?.fragments;
+          if (!a || e <= video.currentTime) return;
+          for (let i = 0; i < a.length - 1; i++) {
+            const f = a[i],
+              n = a[i + 1],
+              o = f.start + f.duration - e;
+            if (o > 0 && o < 0.25 && e - f.start > f.duration / 2 && n.cc === f.cc) {
+              f.setDuration(e - f.start);
+              n.setStart(e);
+              break;
+            }
+          }
+        };
+        const alignAll = () => {
+          for (const l of hls!.levels) align(l.details);
+        };
+        hls.on(E.LEVEL_UPDATED, (_, d) => align(d.details));
+        hls.on(E.FRAG_BUFFERED, alignAll);
+        // Detect a throughput drop or imminent starvation while a fragment is loading.
+        let check: ReturnType<typeof setInterval>;
+        hls.on(E.DESTROYING, () => clearInterval(check));
+        hls.on(E.FRAG_LOADING, (_, { frag }) => {
+          if (frag.type !== "main") return;
+          clearInterval(check);
+          if (frag.level < 1 || frag.sn === "initSegment" || frag.sn === 0)
+            return;
+          const started = performance.now();
+          let pt = started,
+            pl = 0;
+          check = setInterval(() => {
+            const s = frag.stats;
+            if (closed || !hls?.autoLevelEnabled || s.aborted || s.loading.end)
+              return clearInterval(check);
+            if (video.paused || video.seeking) return;
+            const now = performance.now(),
+              buf = Math.max(0, bufferedEnd(video, 0.1) - video.currentTime),
+              elapsed = now - (s.loading.first || started);
+            if (!s.loaded ? elapsed < Math.max(450, buf * 300) : elapsed < 180) {
+              pt = now;
+              pl = s.loaded;
+              return;
+            }
+            const avg = s.loaded ? (s.loaded * 8000) / Math.max(1, elapsed) : 0,
+              dt = now - pt,
+              dl = s.loaded - pl;
+            let win = avg;
+            if (dt >= (dl > 0 ? 200 : 400)) {
+              win = (dl * 8000) / dt;
+              pt = now;
+              pl = s.loaded;
+            }
+            const rate = Math.max(1, Math.min(avg, win)),
+              lr = hls.levels[frag.level]?.bitrate ?? 0,
+              rem = (Math.max(0, (s.total || (frag.duration * lr) / 8) - s.loaded) * 8) / rate,
+              low = (frag.duration * (hls.levels[0]?.bitrate ?? 0)) / rate + 0.15;
+            if (
+              low < rem &&
+              (rem > Math.max(0.4, buf - 0.85) ||
+                (rate < lr * 0.65 && rem > low * 1.15))
+            ) {
+              clearInterval(check);
+              alignAll();
+              hls.bandwidthEstimate = rate;
+              hls.nextLoadLevel = hls.nextAutoLevel = 0;
+              if (!s.aborted) {
+                frag.abortRequests();
+                hls.trigger(E.FRAG_LOAD_EMERGENCY_ABORTED, {
+                  frag,
+                  part: null,
+                  stats: s,
+                });
               }
-              if (video.paused || video.seeking || !s.loaded) return;
-              const elapsed = performance.now() - (s.loading.first || started);
-              if (elapsed < 120) return;
-              const rate = (s.loaded * 8000) / elapsed;
-              if (rate < (hls.levels[frag.level]?.bitrate ?? 0) * 0.55) {
-                clearInterval(check);
-                hls.nextAutoLevel = 0;
-                hls.nextLevel = -1;
-                hls.bandwidthEstimate = rate;
-                if (!s.aborted) {
-                  frag.abortRequests();
-                  hls.trigger(Hls.Events.FRAG_LOAD_EMERGENCY_ABORTED, {
-                    frag,
-                    part: null,
-                    stats: s,
-                  });
-                }
-              }
-            }, 150);
-          });
-        }
+            }
+          }, 100);
+        });
         if (cap !== Infinity)
-          hls.on(Hls.Events.MANIFEST_PARSED, () => {
+          hls.on(E.MANIFEST_PARSED, () => {
             if (closed || !hls) return;
             let index = -1;
             for (const l of hls.levels) {
@@ -243,7 +280,7 @@ export async function mount(video: HTMLVideoElement, options: PlayerOptions) {
             }
             hls.autoLevelCapping = index;
           });
-        hls.on(Hls.Events.ERROR, (_, data) => {
+        hls.on(E.ERROR, (_, data) => {
           if (closed) return;
           if ([401, 403, 429].includes(data.response?.code ?? 0)) {
             stop(
@@ -260,9 +297,7 @@ export async function mount(video: HTMLVideoElement, options: PlayerOptions) {
               data.response?.code,
             );
         });
-        hls.on(Hls.Events.LEVEL_SWITCHED, (_, data) =>
-          qualityChanged(data.level),
-        );
+        hls.on(E.LEVEL_SWITCHED, (_, data) => qualityChanged(data.level));
         hls.attachMedia(video);
         hls.loadSource(manifest);
       }
@@ -281,10 +316,7 @@ export async function mount(video: HTMLVideoElement, options: PlayerOptions) {
           (level >= 0 && !engine && (hls?.levels[level]?.height ?? 0) > cap) ||
           level >= (engine ? engine.levels().length : hls!.levels.length)
         )
-          throw Object.assign(Error("Unavailable quality"), {
-            code: "QUALITY_UNAVAILABLE",
-            retryable: false,
-          });
+          throw failure("QUALITY_UNAVAILABLE", "Unavailable quality");
         if (engine) engine.quality(level);
         else hls!.currentLevel = level;
       },

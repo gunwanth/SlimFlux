@@ -61,7 +61,14 @@ export async function uploadStatus(
       await mkdir(lock);
       break;
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "EEXIST" || n === 8) throw e;
+      // Windows can return EPERM while another process removes the lock.
+      const code = (e as NodeJS.ErrnoException).code;
+      if (
+        n === 8 ||
+        (code !== "EEXIST" &&
+          !(process.platform === "win32" && code === "EPERM"))
+      )
+        throw e;
       await wait(Math.min(200, 10 * 2 ** n));
     }
   }

@@ -25,7 +25,7 @@ try {
     input,
   ]);
   let reference;
-  for (const uploadConcurrency of [1, 2, 4, 8]) {
+  for (const uploadConcurrency of [1, 2, 3, 4, 8]) {
     let start,
       active = 0,
       peak = 0;

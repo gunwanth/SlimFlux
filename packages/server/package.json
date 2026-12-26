@@ -1,6 +1,6 @@
 {
   "name": "@slimflux/video-server",
-  "version": "0.1.0-alpha.2",
+  "version": "0.1.0-alpha.3",
   "type": "module",
   "sideEffects": false,
   "files": [
@@ -53,7 +53,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "tsup --config ../../tsup.config.ts"
+    "build": "node init && tsup --config ../../tsup.config.ts"
   },
   "peerDependencies": {
     "@aws-sdk/client-s3": "^3.1191.0",

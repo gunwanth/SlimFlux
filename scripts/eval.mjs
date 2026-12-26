@@ -24,7 +24,7 @@ import {
 } from "@slimflux/video-server";
 
 const run = promisify(execFile);
-const { ffmpeg } = mediaTools();
+const { ffmpeg, ffprobe } = mediaTools();
 const now = () => performance.now();
 const elapsed = (t) => Math.round(now() - t);
 const hash = (b) => createHash("sha256").update(b).digest("hex");
@@ -184,7 +184,9 @@ try {
     row.writeMs = Math.round(writeMs);
     row.ffmpegMs = Object.values(row.encodeMs).reduce((a, b) => a + b, 0);
     assert.deepEqual(
-      Object.keys(row.encodeMs).flatMap((batch) => batch.split("+")).sort(),
+      Object.keys(row.encodeMs)
+        .flatMap((batch) => batch.split("+"))
+        .sort(),
       result.levels.map((level) => String(level.height)).sort(),
     );
     assert.ok(row.probeMs >= 0);
@@ -230,6 +232,12 @@ try {
       return Number([...stdout.matchAll(/^frame=(\d+)/gm)].at(-1)?.[1]);
     }
     row.sourceFrames = await countFrames(input);
+    assert.equal(row.sourceFrames, 360);
+    assert.equal(result.meta.video.frameCount, row.sourceFrames);
+    assert.equal(result.meta.video.fps, 30);
+    assert.ok(result.meta.audioTracks[0]?.sampleRate > 0);
+    row.rates = {};
+    const master = retrieved.get(result.manifest).toString().split("\n");
     for (const level of result.levels) {
       const prefix = result.assetId + "/" + level.height + "/";
       const list = retrieved.get(prefix + "index.m3u8").toString();
@@ -237,6 +245,26 @@ try {
       const ivs = [...list.matchAll(/IV=0x(\w+)/g)];
       const names = list.split("\n").filter((line) => line.endsWith(".m4s"));
       assert.ok(ivs.length > 0 && ivs.length === names.length);
+      const declaration =
+        master[master.indexOf(level.height + "/index.m3u8") - 1];
+      assert.ok(declaration.includes("FRAME-RATE=30.000"));
+      const durations = [...list.matchAll(/^#EXTINF:([\d.]+),/gm)].map((m) =>
+        Number(m[1]),
+      );
+      assert.equal(durations.length, names.length);
+      // This 12s fixture has three full 4s segments. Measure ciphertext on the wire.
+      assert.ok(durations.every((d) => Math.abs(d - 4) < 0.001));
+      const bits = names.map((n) => retrieved.get(prefix + n).length * 8);
+      const average = Math.round(
+        bits.reduce((a, b) => a + b) / durations.reduce((a, b) => a + b),
+      );
+      const peak = Math.ceil(Math.max(...bits.map((b, i) => b / durations[i])));
+      assert.ok(
+        declaration.includes(
+          "BANDWIDTH=" + peak + ",AVERAGE-BANDWIDTH=" + average + ",",
+        ),
+      );
+      row.rates[level.height] = { average, peak };
       for (const [i, segment] of names.entries()) {
         const d = createDecipheriv(
           "aes-128-cbc",
@@ -247,6 +275,20 @@ try {
       }
       const decoded = join(root, "check.mp4");
       await writeFile(decoded, Buffer.concat(parts));
+      const { stdout } = await run(
+        ffprobe,
+        ["-v", "error", "-show_streams", "-of", "json", decoded],
+        { windowsHide: true },
+      );
+      const streams = JSON.parse(stdout).streams;
+      const video = streams.find((s) => s.codec_type === "video");
+      assert.equal(video.height, level.height);
+      assert.equal(video.width, level.width);
+      assert.equal(video.avg_frame_rate, "30/1");
+      assert.equal(
+        streams.find((s) => s.codec_type === "audio")?.codec_name,
+        "aac",
+      );
       row.frames[level.height] = await countFrames(decoded);
       assert.ok(row.frames[level.height] > 0);
       row.decodedLevels++;
