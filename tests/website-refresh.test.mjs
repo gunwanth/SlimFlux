@@ -12,7 +12,7 @@ function mock(markers, hookStatus = 200) {
    const [, name, version] = url.match(/%2f([^/]+)\/(.+)$/);
    return Response.json({ name: '@slimflux/' + name, version });
   }
-  if (url.startsWith(origin)) return Response.json(markers[Math.min(index++, markers.length - 1)]);
+  if (new URL(url).origin === origin) return Response.json(markers[Math.min(index++, markers.length - 1)]);
   return new Response('', { status: hookStatus });
  };
 }
